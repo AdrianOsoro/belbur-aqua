@@ -65,3 +65,17 @@ it('lists meters with counts and raises a job for a faulty installed meter', fun
     expect(Meter::query()->where('status', 'AVAILABLE')->count())->toBe(2);
     $this->get(route('admin.meters.index'))->assertOk();
 });
+
+it('opens the form from the top of the page and goes to the meters just added', function () {
+    $page = Livewire::test('admin.meters.meters')->assertSeeInOrder(['Add meters', 'All meters'])->assertDontSee('Add new meters to stock')
+        ->set('status', 'FAULTY')->set('search', 'nobody')
+        ->set('newMeters', "TOP-1\nTOP-2")->call('addStock')->assertHasNoErrors()
+        ->assertSet('status', 'AVAILABLE')->assertSet('search', '')->assertSee('TOP-1')->assertSee('TOP-2');
+
+    // Nothing new: the list stays as it was, and says which are already there.
+    $page->set('status', 'INSTALLED')->set('newMeters', 'TOP-1')->call('addStock')
+        ->assertSet('status', 'INSTALLED')->assertDispatched('toast', type: 'info', message: '0 added to stock; already registered: TOP-1.');
+
+    // A refused entry keeps what was typed.
+    $page->set('newMeters', 'faulty')->call('addStock')->assertHasErrors('newMeters')->assertSet('newMeters', 'faulty');
+});

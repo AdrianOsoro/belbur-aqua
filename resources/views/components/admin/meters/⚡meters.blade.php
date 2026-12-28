@@ -53,7 +53,14 @@ new #[Title('Meters')] class extends Component
     {
         $result = $stock->addToStock($this->newMeters, Auth::user(), $this->newNotes);
         $this->reset('newMeters', 'newNotes');
-        $this->dispatch('toast', message: count($result['added']).' added to stock'.($result['skipped'] ? '; already registered: '.implode(', ', $result['skipped']) : '').'.', type: 'success');
+        Flux::modal('add-meters')->close();
+        if ($result['added'] !== []) {
+            // Straight to the meters just added, whatever the list was showing.
+            $this->reset('search', 'sort');
+            $this->status = 'AVAILABLE';
+            $this->resetPage();
+        }
+        $this->dispatch('toast', message: count($result['added']).' added to stock'.($result['skipped'] ? '; already registered: '.implode(', ', $result['skipped']) : '').'.', type: $result['added'] === [] ? 'info' : 'success');
     }
 
     public function edit(int $id): void
@@ -135,7 +142,7 @@ new #[Title('Meters')] class extends Component
                 'lr.reading_value', 'lr.reading_date', 'lr.is_estimated', 'fu.first_installed', 'fu.installs')
             ->when($this->sort === 'oldest', fn ($q) => $q->orderByRaw('fu.first_installed NULLS LAST'), fn ($q) => $q->orderBy($this->sort === 'zone' ? 'cur.zone' : 'm.meter_number'))
             ->orderBy('m.meter_number');
-        $meters = \App\Support\Paging::within($this, fn () => (clone $meters)->paginate(50));
+        $meters = \App\Support\Paging::within($this, fn () => (clone $meters)->paginate(25));
 
         return [
             'meters' => $meters,
@@ -152,7 +159,11 @@ new #[Title('Meters')] class extends Component
 ?>
 
 <div class="space-y-8">
-    <x-ui.page-header title="Meters" description="Every meter: where it is and its last reading. Add new meters to stock here." />
+    <x-ui.page-header title="Meters" description="Every meter: where it is and its last reading.">
+        <x-slot:actions>
+            <flux:button variant="primary" icon="plus" x-on:click="$flux.modal('add-meters').show()">Add meters</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <x-ui.stat label="All meters" :pressed="$status === ''" wire:click="$set('status', '')">{{ number_format(array_sum($counts)) }}</x-ui.stat>
@@ -177,12 +188,12 @@ new #[Title('Meters')] class extends Component
     <div class="ba-tablewrap rounded-xl border border-line bg-white">
         <table class="ba-table ba-table-stack">
             <caption class="sr-only">Meters</caption>
-            <thead><tr><th scope="col">Meter</th><th scope="col">Status</th><th scope="col">Where</th><th scope="col">In service since</th><th scope="col">Last reading</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th scope="col">Meter</th><th scope="col">Status</th><th scope="col">Where</th><th scope="col" class="sm:max-md:hidden">In service since</th><th scope="col">Last reading</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
                 @forelse ($meters as $meter)
                     <tr wire:key="meter-{{ $meter->id }}">
-                        <td data-label="Meter" class="font-medium">{{ $meter->meter_number }}@if ($meter->notes)<span class="block whitespace-pre-line text-xs font-normal text-zinc-500">{{ Str::limit($meter->notes, 120) }}</span>@endif</td>
-                        <td data-label="Status">
+                        <td data-label="Meter" class="ba-stack-title font-medium">{{ $meter->meter_number }}@if ($meter->notes)<span class="block whitespace-pre-line text-xs font-normal text-zinc-500">{{ Str::limit($meter->notes, 120) }}</span>@endif</td>
+                        <td data-label="Status" @class(['ba-stack-key' => $editingId !== $meter->id])>
                             @if ($editingId === $meter->id)
                                 <form wire:submit="saveStatus" class="space-y-1">
                                     <flux:select wire:model="newStatus" size="sm">
@@ -204,7 +215,7 @@ new #[Title('Meters')] class extends Component
                                 <span class="text-zinc-500">Not on a connection</span>
                             @endif
                         </td>
-                        <td data-label="In service since">
+                        <td data-label="In service since" class="sm:max-md:hidden">
                             @if ($meter->first_installed)
                                 {{ \Carbon\CarbonImmutable::parse($meter->first_installed)->format('M Y') }}
                                 <span class="block text-xs text-zinc-500">{{ number_format(\Carbon\CarbonImmutable::parse($meter->first_installed)->floatDiffInYears($today), 1) }} years @if ($meter->installs > 1) · {{ $meter->installs }} installs @endif</span>
@@ -243,12 +254,15 @@ new #[Title('Meters')] class extends Component
         <p>A job to replace or repair the meter is added to Jobs. If one is already open for this meter, no second job is raised.</p>
     </x-ui.confirm>
 
-    <details class="ba-card p-4">
-        <summary class="cursor-pointer font-medium">Add new meters to stock</summary>
-        <form wire:submit="addStock" class="mt-3 max-w-xl space-y-3">
-            <flux:textarea wire:model="newMeters" label="Meter numbers" rows="3" placeholder="One per line, or separated by commas" />
+    <flux:modal name="add-meters" class="w-full max-w-lg">
+        <form wire:submit="addStock" class="space-y-4">
+            <flux:heading level="2" size="lg">Add meters to stock</flux:heading>
+            <flux:textarea wire:model="newMeters" label="Meter numbers" rows="4" placeholder="One per line, or separated by commas" autofocus />
             <flux:input wire:model="newNotes" label="Notes (optional)" placeholder="e.g. Bought Nov 2026, batch of 20" />
-            <flux:button type="submit">Add to stock</flux:button>
+            <div class="flex justify-end gap-2">
+                <flux:modal.close><flux:button variant="ghost">Cancel</flux:button></flux:modal.close>
+                <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="addStock">Add to stock</flux:button>
+            </div>
         </form>
-    </details>
+    </flux:modal>
 </div>
