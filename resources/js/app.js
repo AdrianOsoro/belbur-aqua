@@ -190,3 +190,15 @@ window.keepTipOnScreen = (tip) => requestAnimationFrame(() => {
     const overhang = Math.max(0, right - (document.documentElement.clientWidth - 8)) || Math.min(0, left - 8);
     if (overhang) tip.style.transform = `translateX(${-overhang}px)`;
 });
+
+// The same for a tip that is a popover, drawn above the page so no table or card can cut it off: over the element it
+// is in, or under it when there is no room above.
+window.openTip = (tip) => requestAnimationFrame(() => {
+    if (! tip.isConnected || tip.style.display === 'none') return;
+    tip.showPopover?.();
+    const at = tip.parentElement.getBoundingClientRect();
+    const { width, height } = tip.getBoundingClientRect();
+    const left = at.left + at.width / 2 - width / 2;
+    tip.style.left = `${Math.max(8, Math.min(left, document.documentElement.clientWidth - width - 8))}px`;
+    tip.style.top = `${at.top - height - 4 >= 8 ? at.top - height - 4 : at.bottom + 4}px`;
+});
