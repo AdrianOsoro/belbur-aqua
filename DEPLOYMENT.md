@@ -362,7 +362,7 @@ printf '/var/log/belbur-backup.log {\n  weekly\n  rotate 8\n  compress\n  missin
 
 Re-run the `install` lines for the scripts after a release that changes them.
 
-With `ledger-seal` 0.2.0 or later installed (§12), also give the restore check its own root-owned copy, and again after an update: `sudo install -o root -g root -m 755 bin/ledger-seal /opt/belbur-backup/`. Each night's backup copies that night's seal to `seals/` in the bucket, where the server cannot delete it, and the weekly check compares the app's seals with those copies: a night removed or rewritten in the database fails the check and shows on *Administration → Backups*. After a real restore the nights since that backup are gone for a good reason: put each in `/etc/belbur-seals-accepted`, as `YYYY-MM-DD <root>` (both are in the copy's name), or the check keeps failing.
+With `ledger-seal` 0.2.0 or later installed (§12), also give the restore check its own root-owned copy, and again after an update: `sudo install -o root -g root -m 755 bin/ledger-seal /opt/belbur-backup/`. Each night's backup copies that night's seal to `seals/` in the bucket, where the server cannot delete it, and the weekly check compares the app's seals with those copies: a night removed or rewritten in the database fails the check and shows on *Administration → Backups* (dismissing that alert hides it there; the check still fails until its cause is dealt with). After a real restore the nights since that backup are gone for a good reason: put each in `/etc/belbur-seals-accepted`, as `YYYY-MM-DD <root>` (both are in the copy's name), or the check keeps failing.
 
 The restore check does **not** restore as the `postgres` superuser. The checksum is stored in the same bucket as the dump, so it only catches damage, not a dump replaced on purpose. The script therefore creates a system account and database role called `belbur_restore` with no special rights the first time it runs. That role owns the scratch database, restores the dump into it and counts the rows. A doctored dump then cannot run commands on the server. Anyone with the server's S3 write access could still plant a bad backup, so use those credentials (the IAM user's key, or the instance role) for this server only.
 
@@ -679,6 +679,10 @@ again. A text not sent yet is marked skipped, so it never goes out.
 6. **Import and confirm** as on the day: steps 4 and 5 (*Customer import*, then the go-live checklist with the
    control total).
 7. **Unpause texts** once the checklist is done. Import the KCB statement from the cut-off on.
+8. **Accept the nights sealed before the reset**, or the weekly restore check fails (their seals went with the data).
+   List the copies in the bucket (`aws s3 ls s3://your-backup-bucket/seals/`) and put each night from before the
+   reset, and no later one, in `/etc/belbur-seals-accepted` as `YYYY-MM-DD <root>`. Then run
+   `sudo /opt/belbur-backup/belbur-restore-check.sh`: it should pass and clear the alert on *Administration → Backups*.
 
 If the import goes wrong, restore the backup from step 4 (§8, *Restoring for real*) and start again.
 

@@ -1,10 +1,13 @@
 <?php
 
+use App\Models\Activity;
 use App\Models\BackupReport;
 use App\Models\User;
 use App\Queries\TodayChecklist;
+use App\Support\AdminNavigation;
 use App\Support\BackupStatus;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -98,4 +101,46 @@ it('tells administrators when backups are not reporting', function () {
     $this->actingAs($this->admin);
 
     Livewire::test('admin.backups.backups')->assertSee('Backups are not reporting here')->assertSee('No backup has reported yet');
+});
+
+it('lets an administrator dismiss a failure, and alerts again for a new failure or when a good one is overdue', function () {
+    ($this->report)(['kind' => 'RESTORE_CHECK'])->assertCreated();
+    ($this->report)()->assertCreated();
+    $this->travel(1)->days();
+    ($this->report)()->assertCreated();
+    ($this->report)(['kind' => 'RESTORE_CHECK', 'status' => 'FAILED', 'detail' => 'Failed while checking the nightly seals: the night of 2026-11-11 is gone.'])->assertCreated();
+    $failed = BackupReport::latestOf('RESTORE_CHECK');
+    $badge = fn () => AdminNavigation::routeCounts()['admin.backups.index'] ?? 0;
+    expect($badge())->toBe(1);
+
+    $this->actingAs($this->admin);
+    Livewire::test('admin.backups.backups')->assertSee('Restore check failed on 21 Nov 2026, 10:00.')->assertSee('Failed while checking the nightly seals.')
+        ->call('dismiss', $failed->id)->assertRedirect(route('admin.backups.index'));
+    $this->get(route('admin.backups.index'))->assertDontSee('Restore check failed on')->assertSee('Dismissed by '.$this->admin->name);
+    expect(BackupStatus::restoreCheckProblem())->toBeNull()->and($badge())->toBe(0)
+        ->and($failed->fresh())->status->toBe('FAILED')->dismissed_by->toBe($this->admin->id)
+        ->and(Activity::query()->where('action', 'dismissed')->where('subject_type', 'BackupReport')->where('subject_id', (string) $failed->id)->count())->toBe(1);
+    // A second click changes nothing.
+    expect(BackupStatus::dismiss($failed->fresh(), $this->admin))->toBeFalse();
+
+    // The next failure is its own alert.
+    ($this->report)(['kind' => 'RESTORE_CHECK', 'status' => 'FAILED', 'detail' => 'Failed while downloading.'])->assertCreated();
+    expect(BackupStatus::restoreCheckProblem())->toContain('Failed while downloading');
+    expect(BackupStatus::dismiss(BackupReport::latestOf('RESTORE_CHECK'), $this->admin))->toBeTrue();
+
+    // Dismissed, but no check has passed for over 8 days: that cannot be dismissed.
+    $this->travel(8)->days();
+    expect(BackupStatus::restoreCheckProblem())->toContain('No restore check since 20 Nov 10:00')
+        ->and(BackupStatus::dismissable('RESTORE_CHECK'))->toBeNull();
+});
+
+it('does not offer to dismiss a failure when there has never been a good one, nor to meter agents', function () {
+    ($this->report)(['status' => 'FAILED', 'detail' => 'Failed while starting.'])->assertCreated();
+    $failed = BackupReport::latestOf('BACKUP');
+    expect(BackupStatus::dismiss($failed, $this->admin))->toBeFalse()->and(BackupStatus::backupProblem())->toContain('never been a good one');
+
+    ($this->report)(['finished_at' => now()->subHour()->toIso8601String()])->assertCreated();
+    $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
+    expect(fn () => BackupStatus::dismiss($failed, $agent))->toThrow(AuthorizationException::class)
+        ->and($failed->fresh()->dismissed_at)->toBeNull();
 });

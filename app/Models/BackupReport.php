@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
@@ -20,6 +21,9 @@ use Illuminate\Support\Carbon;
  * @property string|null $location
  * @property string|null $detail
  * @property Carbon $created_at
+ * @property Carbon|null $dismissed_at when an administrator dismissed this failure's alert
+ * @property int|null $dismissed_by
+ * @property-read User|null $dismisser
  */
 class BackupReport extends Model
 {
@@ -43,7 +47,18 @@ class BackupReport extends Model
 
     protected function casts(): array
     {
-        return ['started_at' => 'datetime', 'finished_at' => 'datetime', 'created_at' => 'datetime', 'size_bytes' => 'integer'];
+        return ['started_at' => 'datetime', 'finished_at' => 'datetime', 'created_at' => 'datetime', 'dismissed_at' => 'datetime', 'size_bytes' => 'integer'];
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function dismisser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'dismissed_by');
+    }
+
+    public function label(): string
+    {
+        return $this->kind === self::BACKUP ? 'Nightly backup' : 'Restore check';
     }
 
     /** The newest report of this kind, optionally only successful ones. */
