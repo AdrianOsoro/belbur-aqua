@@ -123,6 +123,9 @@ final class SystemHealth
             }
         }
 
+        // Reported by the backup tool: a failed or missing backup is texted too, not only shown to whoever signs in.
+        $problems += array_filter(['backup' => BackupStatus::backupProblem(), 'restore-check' => BackupStatus::restoreCheckProblem()]);
+
         // KCB's payment notifications are switched on but every one would be refused.
         if (config('kcb.enabled') && ($missing = KcbSignature::problem()) !== null) {
             $problems['kcb'] = 'KCB payments are switched on but cannot be received: '.$missing.' (DEPLOYMENT.md, section 12).';

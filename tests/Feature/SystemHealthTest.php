@@ -1,9 +1,11 @@
 <?php
 
 use App\Jobs\QueueHeartbeat;
+use App\Models\BackupReport;
 use App\Models\ErrorReport;
 use App\Models\SmsMessage;
 use App\Models\User;
+use App\Queries\TodayChecklist;
 use App\Sms\SmsGateway;
 use App\Support\AdminNavigation;
 use App\Support\SystemHealth;
@@ -148,4 +150,13 @@ it('removes two-factor sign-in for a lost phone from the server', function () {
     $this->artisan('staff:reset-two-factor', ['email' => $this->admin->email])->assertSuccessful();
     expect($this->admin->fresh()->two_factor_confirmed_at)->toBeNull();
     $this->artisan('staff:reset-two-factor', ['email' => 'nobody@example.test'])->assertFailed();
+});
+
+it('texts the alert phones about a failed backup, and lists it once for today', function () {
+    config(['backup.expected' => true]);
+    BackupReport::query()->create(['kind' => 'BACKUP', 'status' => 'FAILED', 'source' => 'test', 'started_at' => now()->subHour(), 'finished_at' => now()->subHour(), 'detail' => 'Disk full']);
+
+    expect(SystemHealth::problems())->toHaveKeys(['backup', 'restore-check'])->and(SystemHealth::problems()['backup'])->toContain('Disk full');
+    $keys = collect(app(TodayChecklist::class)->items())->pluck('key');
+    expect($keys)->toContain('backup')->not->toContain('system-backup');
 });

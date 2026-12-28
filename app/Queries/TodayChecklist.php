@@ -165,7 +165,8 @@ final class TodayChecklist
         $add('restore-check', $restoreCheck !== null, 'amber', 'circle-stack', (string) $restoreCheck, 'Backups', route('admin.backups.index'));
 
         // The website itself: server errors, failed background tasks, a stopped queue worker or scheduler.
-        foreach (SystemHealth::problems() as $key => $problem) {
+        // (Its backup problems are listed above, with their own page.)
+        foreach (array_diff_key(SystemHealth::problems(), ['backup' => 1, 'restore-check' => 1]) as $key => $problem) {
             $add('system-'.$key, true, in_array($key, ['queue', 'scheduler'], true) ? 'red' : 'amber', 'exclamation-triangle', $problem, 'System health', route('admin.system.index'));
         }
 

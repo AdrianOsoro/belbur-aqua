@@ -52,7 +52,7 @@ new class extends Component
     public string $connectedAt = '';
 
     public string $meterNumber = '';
-    public string $initialReading = '0.0000';
+    public string $initialReading = '';
 
     public ?string $successMessage = null;
 
@@ -103,6 +103,36 @@ new class extends Component
         $this->dispatch('account-adjustment-recorded'); // the header shows the zone too
     }
 
+    #[Locked]
+    public ?int $correctingStartId = null;
+
+    public string $startReading = '';
+
+    public string $startReason = '';
+
+    public function correctStart(int $installationId): void
+    {
+        $installation = $this->ownInstallation($installationId);
+        $this->resetValidation();
+        $this->correctingStartId = $installation->id;
+        $this->startReading = \App\Support\Decimal::quantity((string) $installation->initial_reading);
+        $this->startReason = '';
+        $this->successMessage = null;
+    }
+
+    public function saveStart(\App\Services\MeterService $meters): void
+    {
+        $this->validate(['startReading' => ['required', 'numeric', 'min:0'], 'startReason' => ['required', 'string', 'max:500']], [], ['startReading' => 'starting reading', 'startReason' => 'reason']);
+        $installation = $meters->correctStartingReading($this->ownInstallation((int) $this->correctingStartId), $this->startReading, $this->startReason, Auth::user());
+        $this->correctingStartId = null;
+        $this->successMessage = 'Starting reading corrected to '.\App\Support\Decimal::quantity((string) $installation->initial_reading).'.';
+    }
+
+    private function ownInstallation(int $id): MeterInstallation
+    {
+        return MeterInstallation::query()->whereHas('connection', fn ($q) => $q->where('customer_id', $this->customerId))->findOrFail($id);
+    }
+
     public function createConnection(): void
     {
         $this->resetConnectionForm();
@@ -126,7 +156,7 @@ new class extends Component
         $this->connectedAt = '';
 
         $this->meterNumber = '';
-        $this->initialReading = '0.0000';
+        $this->initialReading = '';
 
         $this->resetValidation();
     }
@@ -234,7 +264,7 @@ new class extends Component
             ->with([
                 'connections' => fn ($query) =>
                     $query
-                        ->with('meterInstallations.meter')
+                        ->with(['meterInstallations' => fn ($q) => $q->with('meter')->withExists(['readings as billed' => fn ($r) => $r->where('reading_purpose', 'BILLING')])])
                         ->orderBy('connection_number'),
             ])
             ->findOrFail($this->customerId);
@@ -292,10 +322,10 @@ new class extends Component
 
             <div class="border-t pt-5">
                 <flux:heading level="4" size="sm">Meter installation</flux:heading>
-                <div class="mt-4 grid gap-4 md:grid-cols-2">
+                <div class="mt-4 grid items-start gap-4 md:grid-cols-2">
                     {{-- Each input shows its own error underneath. --}}
                     <flux:input wire:model="meterNumber" label="Meter number" placeholder="e.g. MTR-002" />
-                    <flux:input wire:model="initialReading" label="Initial meter reading" type="number" min="0" step="0.0001" />
+                    <flux:input wire:model="initialReading" label="Starting reading" type="number" min="0" step="0.0001" placeholder="Number on the dial today" description:trailing="0 only if the dial shows 0." />
                 </div>
             </div>
 
@@ -351,7 +381,22 @@ new class extends Component
                 <div class="mt-3 border-t pt-3">
                     <div class="text-sm text-zinc-500">Active meter</div>
                     <div class="font-medium">{{ $activeInstallation->meter->meter_number }}</div>
-                    <div class="mt-1 text-sm text-zinc-600">Initial reading: {{ \App\Support\Decimal::quantity((string) $activeInstallation->initial_reading) }}</div>
+                    <div class="mt-1 flex flex-wrap items-center gap-x-3 text-sm text-zinc-600">
+                        Starting reading: {{ \App\Support\Decimal::quantity((string) $activeInstallation->initial_reading) }}
+                        @if ($correctingStartId !== $activeInstallation->id && ! $activeInstallation->billed)
+                            <button type="button" class="ba-tap text-xs font-medium text-accent hover:underline" wire:click="correctStart({{ $activeInstallation->id }})">Correct it</button>
+                        @endif
+                    </div>
+                    @if ($correctingStartId === $activeInstallation->id)
+                        <form wire:submit="saveStart" class="mt-3 grid gap-3 md:grid-cols-2">
+                            <flux:input wire:model="startReading" label="Right starting reading" type="number" min="0" step="0.0001" description="What the dial showed when the meter was fitted." />
+                            <flux:input wire:model="startReason" label="Reason" placeholder="e.g. Left at 0 by mistake" />
+                            <div class="flex gap-2 md:col-span-2">
+                                <flux:button size="sm" type="submit" variant="primary">Save starting reading</flux:button>
+                                <flux:button size="sm" variant="ghost" wire:click="$set('correctingStartId', null)">Cancel</flux:button>
+                            </div>
+                        </form>
+                    @endif
                     <div class="mt-3">
                         @if ($selectedInstallationId === $activeInstallation->id)
                             <livewire:admin.customers.replace-meter

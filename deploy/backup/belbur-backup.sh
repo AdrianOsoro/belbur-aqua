@@ -18,6 +18,7 @@ DB_PORT=${DB_PORT:-5432}
 LOCAL_DIR=${LOCAL_DIR:-/var/backups/belbur}
 KEEP_LOCAL_DAYS=${KEEP_LOCAL_DAYS:-3}
 FILES_DIR=${FILES_DIR:-/var/www/belbur-aqua/storage/app/private}
+APP_ENV_FILE=${APP_ENV_FILE:-/var/www/belbur-aqua/.env}
 
 started=$(date -u +%FT%TZ)
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -47,6 +48,16 @@ mkdir -p "$LOCAL_DIR"
 exec 9>"$LOCAL_DIR/.lock"
 step="waiting for an earlier backup that is still running"
 flock -n 9
+
+step="checking that the app uses the database being backed up"
+# After a restore into a database with another name, this went on copying the old one and reported OK.
+if [ -r "$APP_ENV_FILE" ]; then
+    app_db=$(sed -n 's/^DB_DATABASE=//p' "$APP_ENV_FILE" | tail -n 1 | tr -d "\"' \r")
+    if [ -n "$app_db" ] && [ "$app_db" != "$DB_NAME" ]; then
+        step="checking the database: the app uses $app_db but the backup is set to $DB_NAME"
+        false
+    fi
+fi
 
 step="dumping the database"
 name="belbur-$stamp.dump"

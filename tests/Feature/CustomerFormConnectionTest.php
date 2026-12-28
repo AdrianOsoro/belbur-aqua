@@ -1,8 +1,10 @@
 <?php
 
+use App\Models\Activity;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MeterReading;
 use App\Models\User;
 use App\Models\Zone;
 use App\Support\BusinessDate;
@@ -64,7 +66,7 @@ it('adds nobody when the meter is already installed elsewhere', function () {
 
 it('shows a refused connection date under the form field and keeps the customer out too', function () {
     Livewire::test('admin.customers.manage-customers')->call('createCustomer')
-        ->set('name', 'Grace Muthoni')->set('newConnection.meterNumber', 'M-NEW-1')
+        ->set('name', 'Grace Muthoni')->set('newConnection.meterNumber', 'M-NEW-1')->set('newConnection.initialReading', '0')
         ->set('newConnection.connectedAt', BusinessDate::today()->addDays(3)->toDateString())
         ->call('saveCustomer')->assertHasErrors('newConnection.connectedAt');
 
@@ -84,4 +86,42 @@ it('asks for status only when editing, and the connection only when adding', fun
 it('names the water filter for what it does', function () {
     Livewire::test('admin.customers.manage-customers')
         ->assertSee('Water supply')->assertSee('On (connected)')->assertSee('Off (disconnected)')->assertSee('Waiting to be connected');
+});
+
+it('asks for the starting reading instead of filling in 0', function () {
+    Livewire::test('admin.customers.manage-customers')->call('createCustomer')->assertSet('newConnection.initialReading', '')
+        ->set('name', 'Ann Wairimu')->set('newConnection.meterNumber', 'M-77')
+        ->call('saveCustomer')->assertHasErrors(['newConnection.initialReading' => 'required']);
+
+    expect(Customer::query()->where('name', 'Ann Wairimu')->exists())->toBeFalse();
+});
+
+it('corrects a wrong starting reading with a reason, until a bill depends on it', function () {
+    Livewire::test('admin.customers.manage-customers')->call('createCustomer')->set('name', 'Ann Wairimu')
+        ->set('newConnection.meterNumber', 'M-77')->set('newConnection.initialReading', '0')->call('saveCustomer')->assertHasNoErrors();
+    $installation = MeterInstallation::query()->sole();
+    $customer = Customer::query()->where('name', 'Ann Wairimu')->sole();
+    $page = Livewire::test('admin.customers.customer-connections', ['customerId' => $customer->id])->assertSee('Correct it')
+        ->call('correctStart', $installation->id)->set('startReading', '25')->call('saveStart')->assertHasErrors('startReason')
+        ->set('startReason', 'Left at 0 by mistake')->call('saveStart')->assertHasNoErrors()->assertSee('Starting reading corrected to 25');
+    expect((float) $installation->fresh()->initial_reading)->toBe(25.0)
+        ->and(Activity::query()->where('description', 'like', '%Left at 0 by mistake%')->exists())->toBeTrue();
+
+    MeterReading::query()->create(['meter_installation_id' => $installation->id, 'billing_period' => BusinessDate::today()->startOfMonth()->toDateString(), 'reading_date' => BusinessDate::today()->toDateString(),
+        'reading_value' => '33', 'reading_purpose' => 'BILLING', 'recorded_by' => $this->admin->id]);
+    $page->call('correctStart', $installation->id)->set('startReading', '20')->set('startReason', 'Again')->call('saveStart')->assertHasErrors('startReading');
+    expect((float) $installation->fresh()->initial_reading)->toBe(25.0);
+});
+
+it('leaves an imported starting reading to the go-live checklist, and another customer\'s meter alone', function () {
+    Livewire::test('admin.customers.manage-customers')->call('createCustomer')->set('name', 'Ann Wairimu')
+        ->set('newConnection.meterNumber', 'M-77')->set('newConnection.initialReading', '10')->call('saveCustomer')->assertHasNoErrors();
+    $installation = MeterInstallation::query()->sole();
+    $installation->update(['initial_reading_on' => '2026-11-30']);
+    $customer = Customer::query()->where('name', 'Ann Wairimu')->sole();
+    Livewire::test('admin.customers.customer-connections', ['customerId' => $customer->id])
+        ->call('correctStart', $installation->id)->set('startReading', '12')->set('startReason', 'Typed wrong')->call('saveStart')->assertHasErrors('startReading');
+
+    $other = Customer::create(['customer_number' => 'OTHER-1', 'name' => 'Other', 'status' => 'ACTIVE']);
+    Livewire::test('admin.customers.customer-connections', ['customerId' => $other->id])->call('correctStart', $installation->id)->assertNotFound();
 });

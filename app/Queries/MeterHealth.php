@@ -8,6 +8,7 @@ use App\Models\WorkOrder;
 use App\Support\BusinessDate;
 use App\Support\MeterInUse;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -64,7 +65,7 @@ final class MeterHealth
             ->selectRaw('(SELECT r.reading_value FROM meter_readings r WHERE r.meter_installation_id = i.id AND NOT r.is_estimated ORDER BY r.reading_date DESC, r.id DESC LIMIT 1) AS dial')
             ->get();
         $months = $this->months();
-        $use = $this->use();
+        $use = $this->use($months[0]);
         $jobs = $this->jobs();
         $missed = $this->missed();
         $scored = $this->scored();
@@ -124,15 +125,37 @@ final class MeterHealth
         };
     }
 
-    /** @return array<int, array<string, array{m3: float, estimated: bool}>> connection → month → water a month, oldest first */
-    private function use(): array
+    /**
+     * The months shown, from this one. Older months only say since when a meter has measured nothing, so they are read
+     * just for the connections with no water in the months shown: every bill ever made was read on each search.
+     *
+     * @return array<int, array<string, array{m3: float, estimated: bool}>> connection → month → water a month, oldest first
+     */
+    private function use(CarbonImmutable $from): array
+    {
+        $use = $this->bills(fn (Builder $q, string $month, string $connection): Builder => $q->where($month, '>=', $from->toDateString()));
+        $wet = array_keys(array_filter($use, fn (array $months): bool => array_filter($months, fn (array $bill): bool => $bill['m3'] > 0 || $bill['estimated']) !== []));
+        $dry = DB::table('meter_installations as i')->join('connections as c', 'c.id', '=', 'i.connection_id')->whereNull('i.removed_at')->where('c.status', 'ACTIVE')
+            ->pluck('i.connection_id')->map(fn (mixed $id): int => (int) $id)->diff($wet)->values()->all();
+        foreach (array_chunk($dry, 1000) as $connections) {
+            $use = array_replace($use, $this->bills(fn (Builder $q, string $month, string $connection): Builder => $q->whereIn($connection, $connections)));
+        }
+
+        return $use;
+    }
+
+    /**
+     * @param  \Closure(Builder, string, string): Builder  $only  narrows the Sheet's bills and the app's, given their month and connection columns
+     * @return array<int, array<string, array{m3: float, estimated: bool}>>
+     */
+    private function bills(\Closure $only): array
     {
         $use = [];
-        foreach (SheetHistory::usage()->orderBy('h.billing_period')->get(['h.connection_id', 'h.billing_period', 'h.consumption']) as $bill) {
+        foreach ($only(SheetHistory::usage(), 'h.billing_period', 'h.connection_id')->orderBy('h.billing_period')->get(['h.connection_id', 'h.billing_period', 'h.consumption']) as $bill) {
             /** @var \stdClass $bill */
             $use[(int) $bill->connection_id][substr((string) $bill->billing_period, 0, 7)] = ['m3' => (float) $bill->consumption, 'estimated' => false];
         }
-        $bills = DB::table('bills as b')->leftJoin('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')->where('b.status', '<>', BillStatus::Void->value)
+        $bills = $only(DB::table('bills as b')->leftJoin('meter_readings as r', 'r.id', '=', 'b.meter_reading_id')->where('b.status', '<>', BillStatus::Void->value), 'b.billing_period', 'b.connection_id')
             ->orderBy('b.billing_period')->orderBy('b.id')->get(['b.connection_id', 'b.billing_period', 'b.consumption', 'b.months_covered', 'r.is_estimated']);
         foreach ($bills as $bill) {
             // One bill for several months not read: its water is shared out, so it does not look like a busy month.

@@ -31,10 +31,10 @@
                 @else
                     <flux:input wire:model="newConnection.zone" label="Zone" placeholder="e.g. Zone A" />
                 @endif
-                <div class="grid gap-3 sm:grid-cols-2">
+                <div class="grid items-start gap-3 sm:grid-cols-2">
                     <flux:input wire:model="newConnection.meterNumber" label="Meter number" placeholder="e.g. 25061608" autocomplete="off" />
                     <flux:input wire:model="newConnection.initialReading" label="First meter reading" type="number" min="0" step="0.0001"
-                        description="What the meter shows today." />
+                        placeholder="Number on the dial" description:trailing="0 only if the dial shows 0." />
                 </div>
                 <flux:input wire:model="newConnection.connectedAt" type="date" label="Connection date" />
                 <flux:input wire:model="newConnection.address" label="Directions or landmark"
