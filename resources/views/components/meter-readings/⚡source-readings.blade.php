@@ -228,6 +228,7 @@ new class extends Component
             // (the borehole's 14,544 showed as June's use). As on Water statistics.
             $unknownStart = $meter->installed_on === null && Decimal::compare((string) $meter->opening_reading, '0', 4) === 0;
             $first = true;
+            $last = null;
             $history = [];
             $before = null;
             $existing = null;
@@ -241,9 +242,10 @@ new class extends Component
                     $existing = $reading;
                 }
                 if ($reading->period->toDateString() >= $from->toDateString() && $reading->period->toDateString() <= $period->toDateString()) {
-                    $history[$reading->period->format('Y-m')] = ['reading' => $reading, 'volume' => $volume];
+                    $history[$reading->period->format('Y-m')] = ['reading' => $reading, 'volume' => $volume, 'months' => $last === null ? 1 : max(1, (int) round($last->diffInMonths($reading->period)))];
                 }
                 $previous = (string) $reading->reading_value;
+                $last = $reading->period;
             }
 
             return [
@@ -282,7 +284,13 @@ new class extends Component
         <x-ui.notice>{{ $successMessage }}</x-ui.notice>
     @endif
 
-    <form wire:submit="review" class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5">
+    {{-- An administrator looks at the figures first; a meter agent has readings to enter. --}}
+    @if ($canManage)
+        <x-meter-readings.source-graphs :rows="$rows" :months="$months" can-manage />
+    @endif
+
+    <form wire:submit="review" class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5" aria-labelledby="source-form">
+        <flux:heading level="2" id="source-form" size="lg">Enter readings</flux:heading>
         <div class="flex flex-wrap items-end gap-4">
             {{-- (Labelled inputs show their own errors; "period" is the service's check of the month.) --}}
             <div class="w-44"><x-ui.month-select wire:model.live="month" :selected="$month" /><flux:error name="period" /></div>
@@ -384,16 +392,23 @@ new class extends Component
         <p>Readings can only be changed afterwards by an administrator, with a reason.</p>
     </x-ui.confirm>
 
+    @unless ($canManage)
+        <x-meter-readings.source-graphs :rows="$rows" :months="$months" />
+    @endunless
+
     {{-- Recent months --}}
     <section class="rounded-xl border border-zinc-200 bg-white" aria-labelledby="source-history">
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 pt-5">
             <flux:heading level="2" id="source-history" size="lg">Recent months</flux:heading>
             @if ($canManage)
-                <div class="flex flex-wrap gap-2">
-                    @foreach ($rows as $row)
-                        <flux:button size="sm" variant="ghost" wire:click="startOpening({{ $row['meter']->id }})">{{ $row['meter']->name }} opening reading</flux:button>
-                    @endforeach
-                </div>
+                <flux:dropdown align="end">
+                    <flux:button size="sm" icon:trailing="chevron-down">Opening readings</flux:button>
+                    <flux:menu>
+                        @foreach ($rows as $row)
+                            <flux:menu.item wire:click="startOpening({{ $row['meter']->id }})">{{ $row['meter']->name }}</flux:menu.item>
+                        @endforeach
+                    </flux:menu>
+                </flux:dropdown>
             @endif
         </div>
         <p class="px-5 text-xs text-zinc-500">The water used, then the number on the meter. Blue: whole m³. Red: decimals.</p>

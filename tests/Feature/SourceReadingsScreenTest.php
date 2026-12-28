@@ -66,10 +66,13 @@ it('says in the confirmation which meters are not being read this month', functi
 });
 
 it('shows a meter\'s first reading as its starting point, and volumes without a trailing .0', function () {
-    Livewire::test('meter-readings.source-readings')
+    $page = Livewire::test('meter-readings.source-readings')
         ->assertSeeInOrder(['Oct 2026', '2,001 m³', '22,107 cubic metres'])
         ->assertSeeInOrder(['Jun 2026', 'Starting point', '14,544 cubic metres'])
-        ->assertDontSee('14,544.0 m³')->assertDontSee('2,001.0 m³');
+        // Nowhere is the starting point given as water used.
+        ->assertDontSee('14,544.0 m³')->assertDontSee('14,544 m³');
+    // (The graphs' own tables print every figure to one decimal.)
+    expect(explode('id="source-history"', $page->html())[1])->toContain('2,001 m³')->not->toContain('2,001.0 m³');
 });
 
 it('keeps an optional photo with each reading, served to staff', function () {
@@ -97,4 +100,22 @@ it('draws whole readings with a red box after the point, so 22,107 is not taken 
     // Every decimal recorded is still shown, and customer meters are drawn as before.
     expect(substr_count($this->blade('<x-ui.meter-register value="6.1234" decimals="1" />')->__toString(), 'meter-register__cell--fraction'))->toBe(4)
         ->and($this->blade('<x-ui.meter-register value="22107.0000" />')->__toString())->not->toContain('meter-register__cell--fraction');
+});
+
+it('graphs the water through each meter, before the form for an administrator and after it for an agent', function () {
+    $graphs = fn ($page) => $page->assertSee('Water through each meter')
+        ->assertSeeInOrder(['October 2026', '2% less than September'])
+        // June is the borehole's starting point, not water; the bulk meter has only a starting point; two have nothing.
+        ->assertSee('Borehole: water measured each month (m³)')->assertDontSee('June 2026 ·')
+        ->assertSee('One reading so far. The graph starts with the next one.')->assertSee('No readings yet.');
+    $graphs(Livewire::test('meter-readings.source-readings'))->assertSeeInOrder(['Enter readings', 'Water through each meter', 'Recent months'])->assertDontSee('See losses');
+
+    $this->actingAs(User::factory()->create(['role' => 'ADMIN', 'active' => true]));
+    $graphs(Livewire::test('meter-readings.source-readings'))->assertSeeInOrder(['Water through each meter', 'See losses', 'Enter readings', 'Recent months', 'Opening readings']);
+});
+
+it('says when a bar covers more than one month', function () {
+    app(SourceReadingService::class)->recordMonth(['EXTRACTION' => '26107'], Carbon::parse('2026-12-01'), Carbon::parse('2026-12-02'), $this->agent, null, [], true);
+    // November was not read: its water is in December's bar, which is not compared with one month's.
+    Livewire::test('meter-readings.source-readings')->set('month', '2026-12')->assertSee('4,000 m³')->assertSee('December 2026 (2 months)')->assertDontSee('more than November');
 });
