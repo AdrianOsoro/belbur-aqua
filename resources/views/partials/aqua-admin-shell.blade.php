@@ -480,7 +480,9 @@
                         const next = e.key === 'ArrowDown' ? Math.min(at + 1, buttons.length - 1) : at - 1;
                         (next < 0 ? el('ba-command-input') : buttons[next])?.focus();
                     }
-                } else if (e.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) {
+                } else if (e.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey
+                    // Not over an open window: r left the page and threw away the payment being confirmed.
+                    || document.querySelector('dialog[open]')) {
                     return;
                 } else if (e.key === '/') {
                     e.preventDefault();

@@ -57,3 +57,5 @@ ses-smtp.env
 
 # The commit before the last deploy, written by deploy/deploy.sh for rolling back.
 /.previous-release
+/.deployed-release
+/.deploy.lock

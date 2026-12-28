@@ -200,6 +200,11 @@ new class extends Component
     private function readAgainIfAsked(int $connectionId): void
     {
         $reread = app(\App\Services\MeterRereadService::class)->openFor($connectionId);
+        // The last meter was a check only because it was sent back: this one is billed as usual. (It stayed on
+        // "check only", so the month's reading was saved and no bill was made.)
+        if ($this->rereadJobId !== null) {
+            $this->readingPurpose = 'BILLING';
+        }
         $this->rereadJobId = $reread?->id;
         $this->rereadNote = $reread?->description;
         if ($reread !== null) {
@@ -221,11 +226,11 @@ new class extends Component
         $this->currentReading = '';
         $this->operationalContext = '';
         $this->notes = '';
-        $this->rereadJobId = null;
-        $this->rereadNote = null;
-        if (! Gate::allows('manage')) {
+        if (! Gate::allows('manage') || $this->rereadJobId !== null) {
             $this->readingPurpose = 'BILLING';
         }
+        $this->rereadJobId = null;
+        $this->rereadNote = null;
     }
 
     public function recordReading(ReadingService $readingService): void
@@ -918,10 +923,16 @@ new class extends Component
     {{-- The typed reading is kept in this browser tab until it is saved: a session that expired over lunch made
          Save reload the page, and the number typed at the meter was lost. Restored if this meter opens empty again. --}}
     <div wire:key="reading-draft-{{ $selectedConnectionId }}"
-        x-data="{ key: 'belbur-reading-{{ $selectedConnectionId }}' }"
-        x-init="try { const kept = sessionStorage.getItem(key); if (kept && ! $wire.currentReading) { $wire.currentReading = kept } } catch (e) {}"
-        x-on:input="if ($event.target.closest('[data-reading-input]')) { try { sessionStorage.setItem(key, $event.target.value) } catch (e) {} }"
-        x-on:reading-saved.window="try { sessionStorage.removeItem('belbur-reading-' + $event.detail.connection) } catch (e) {}">
+        x-data="{
+            key: 'belbur-reading-{{ $selectedConnectionId }}',
+            {{-- (In methods: Alpine cannot run a try written straight in x-init, so nothing was restored.) --}}
+            restore() { try { const kept = sessionStorage.getItem(this.key); if (kept && ! $wire.currentReading) { $wire.currentReading = kept } } catch (e) {} },
+            keep(value) { try { sessionStorage.setItem(this.key, value) } catch (e) {} },
+            forget(connection) { try { sessionStorage.removeItem('belbur-reading-' + connection) } catch (e) {} },
+        }"
+        x-init="restore()"
+        x-on:input="if ($event.target.closest('[data-reading-input]')) keep($event.target.value)"
+        x-on:reading-saved.window="forget($event.detail.connection)">
     <flux:input
         wire:model="currentReading"
         data-reading-input

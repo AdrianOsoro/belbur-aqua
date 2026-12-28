@@ -55,7 +55,7 @@ abstract class CustomerEditingComponent extends Component
      *
      * @var array{zone: string, address: string, connectedAt: string, meterNumber: string, initialReading: string}
      */
-    public array $newConnection = ['zone' => '', 'address' => '', 'connectedAt' => '', 'meterNumber' => '', 'initialReading' => '0'];
+    public array $newConnection = ['zone' => '', 'address' => '', 'connectedAt' => '', 'meterNumber' => '', 'initialReading' => ''];
 
     public bool $showDeactivateConfirmation = false;
 
@@ -280,7 +280,7 @@ abstract class CustomerEditingComponent extends Component
         $this->status = 'ACTIVE';
         $this->smsOptOut = false;
         $this->details = ['kind' => 'PERSON', 'id_number' => '', 'kra_pin' => '', 'alt_phone' => '', 'email' => '', 'landlord_name' => '', 'landlord_phone' => ''];
-        $this->newConnection = ['zone' => '', 'address' => '', 'connectedAt' => '', 'meterNumber' => '', 'initialReading' => '0'];
+        $this->newConnection = ['zone' => '', 'address' => '', 'connectedAt' => '', 'meterNumber' => '', 'initialReading' => ''];
         $this->resetValidation();
     }
 }

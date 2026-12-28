@@ -32,6 +32,7 @@ new #[Title('Profile settings')] class extends Component {
     public function updateProfileInformation(): void
     {
         $user = Auth::user();
+        $this->email = mb_strtolower(trim($this->email)); // as it is saved, so the check for another user's sees it
 
         try {
             $validated = $this->validate([

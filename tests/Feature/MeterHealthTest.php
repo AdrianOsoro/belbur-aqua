@@ -268,3 +268,18 @@ it('ranks meters on readings, walk-list reports, jobs and bills made by the app 
         ->and((int) $scores->last()->score)->toBe(0);
     expect(DB::table('automation_runs')->where('automation', 'meters:health')->value('summary'))->toBe('Meter health: 14 meters scored, 1 to replace first.');
 });
+
+it('says since when a meter has measured nothing, also when that began before the months shown', function () {
+    $long = ($this->meter)([5, 0, 0, 0, 0]);
+    $wet = ($this->meter)([5, 0, 5, 5, 5]);
+    // Three more bills for the other meter move the months shown on: all of the dry meter's are now without water.
+    foreach (['2026-12-01', '2027-01-01', '2027-02-01', '2027-03-01'] as $i => $month) {
+        $this->travelTo(Carbon::parse($month)->day(28));
+        app(ReadingService::class)->record($wet, Carbon::parse($month), Carbon::parse($month)->day(28), (string) (1025 + $i * 5), $this->admin);
+    }
+
+    $meters = app(MeterHealth::class)->meters()->keyBy('installation_id');
+    expect($meters[$long->id]->signs)->toBe(['No water measured since August 2026. Stopped meter, or nobody using water?'])
+        ->and($meters[$wet->id]->signs)->toBe([])
+        ->and($meters[$wet->id]->use)->toBe([5.0, 5.0, 5.0, 5.0, 5.0, 5.0]);
+});

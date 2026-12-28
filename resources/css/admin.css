@@ -568,11 +568,17 @@
    EXISTING OPERATIONAL CARDS
 ============================================================ */
 
-.ba-main :is(div, section, form).rounded-lg.border,
-.ba-main :is(div, section, form).rounded-xl.border {
-    background: var(--ba-card);
-    border-color: var(--ba-line);
+/* A box with a colour of its own (a warning, an error, a result) keeps it: this turned them all white. */
+.ba-main :is(div, section, form):is(.rounded-lg, .rounded-xl).border {
     border-radius: 10px;
+}
+
+.ba-main :is(div, section, form):is(.rounded-lg, .rounded-xl).border:not([class^="bg-"], [class*=" bg-"]) {
+    background: var(--ba-card);
+}
+
+.ba-main :is(div, section, form):is(.rounded-lg, .rounded-xl).border:is(.bg-white, :not([class^="bg-"], [class*=" bg-"])) {
+    border-color: var(--ba-line);
 }
 
 /* ============================================================

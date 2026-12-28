@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
 use App\Models\User;
+use App\Support\ActivityLog;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\ReadingRound;
@@ -27,6 +28,57 @@ class MeterService
         } catch (InvalidArgumentException) {
             throw ValidationException::withMessages([$field => 'Enter a reading between 0 and 99,999,999.9999.']);
         }
+    }
+
+    /**
+     * The starting reading of a meter staff fitted, typed wrong (a used meter left at 0 is billed all the water on its
+     * dial). Only while no bill depends on it: after one, that reading is reversed first. An imported meter's is
+     * corrected on the go-live checklist, which keeps what was confirmed there.
+     */
+    public function correctStartingReading(MeterInstallation $installation, string $reading, string $reason, User $performedBy): MeterInstallation
+    {
+        $refuse = fn (string $why): ValidationException => ValidationException::withMessages(['startReading' => $why]);
+        $reading = $this->reading($reading, 'startReading');
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw ValidationException::withMessages(['startReason' => 'Say why the starting reading is changed.']);
+        }
+
+        return DB::transaction(function () use ($installation, $reading, $reason, $performedBy, $refuse): MeterInstallation {
+            $connection = Connection::query()->whereKey($installation->connection_id)->firstOrFail();
+            Customer::query()->whereKey($connection->customer_id)->lockForUpdate()->firstOrFail();
+            Connection::query()->whereKey($connection->id)->lockForUpdate()->firstOrFail();
+            $installation = MeterInstallation::query()->whereKey($installation->id)->lockForUpdate()->firstOrFail();
+            $performedBy = Staff::admin($performedBy);
+            if ($installation->removed_at !== null) {
+                throw $refuse('This meter has been removed. Refresh the page to see the current meter.');
+            }
+            if ($installation->readings()->where('reading_purpose', 'BILLING')->exists()) {
+                throw $refuse('This meter already has a billed reading. Reverse that reading first (Reading corrections), then correct the starting reading.');
+            }
+            $lowest = $installation->readings()->min('reading_value');
+            if ($lowest !== null && Decimal::compare((string) $lowest, $reading, 4) < 0) {
+                throw $refuse('A check reading of '.Decimal::quantity((string) $lowest).' was taken on this meter, so it cannot have started higher.');
+            }
+            // The same meter handed on by a change of owner starts where the last owner's account ended.
+            if (MeterInstallation::query()->where('meter_id', $installation->meter_id)->where('final_reading', $installation->initial_reading)
+                ->whereDate('removed_at', $installation->installed_at->toDateString())->exists()) {
+                throw $refuse('This meter was handed on by a change of owner: it starts at the last owner\'s final reading. Correct that reading instead.');
+            }
+            if ($installation->initial_reading_on !== null || $installation->cutoverEvents()->exists()
+                || (DB::table('customer_import_results')->where('connection_id', $installation->connection_id)->exists()
+                    && ! MeterInstallation::query()->where('connection_id', $installation->connection_id)->whereNotNull('removed_at')->exists())) {
+                throw $refuse('This reading was imported: correct it on Customers → Go-live checklist.');
+            }
+            $previous = (string) $installation->initial_reading;
+            if (Decimal::compare($previous, $reading, 4) === 0) {
+                throw $refuse('That is already the starting reading.');
+            }
+            $installation->update(['initial_reading' => $reading]);
+            ActivityLog::record('corrected', $installation, ['initial_reading' => [$previous, $reading]], 'Starting reading corrected: '.$reason);
+
+            return $installation;
+        });
     }
 
     public function replaceMeter(

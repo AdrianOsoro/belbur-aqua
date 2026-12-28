@@ -5,8 +5,8 @@ namespace App\Services;
 use App\Models\User;
 use App\Support\ActivityLog;
 use App\Support\Staff;
+use App\Support\StaffSessions;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -77,7 +77,7 @@ class StaffService
             }
             $user->update(['active' => $active]);
             if (! $active) {
-                $this->endSessions($user);
+                StaffSessions::end($user);
             }
 
             return $user;
@@ -93,7 +93,7 @@ class StaffService
             Staff::admin($actor);
             $this->assertNotSystem($user);
             $user->update(['password' => $password]);
-            $this->endSessions($user);
+            StaffSessions::end($user);
             ActivityLog::record('password_reset', $user, description: 'Password reset by an administrator');
         });
     }
@@ -128,16 +128,5 @@ class StaffService
         if (! array_key_exists($role, self::ROLES)) {
             throw ValidationException::withMessages(['role' => 'Choose a valid role.']);
         }
-    }
-
-    private function endSessions(User $user): void
-    {
-        // Database sessions (the production driver) are ended at once; other drivers expire them, and the
-        // per-request active check still refuses a deactivated account.
-        $table = (string) config('session.table', 'sessions');
-        if (Schema::hasTable($table)) {
-            DB::table($table)->where('user_id', $user->id)->delete();
-        }
-        $user->forceFill(['remember_token' => null])->saveQuietly();
     }
 }

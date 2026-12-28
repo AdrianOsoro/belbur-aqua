@@ -22,10 +22,17 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     exit 1
 fi
 
-PREVIOUS=$(git rev-parse HEAD)
+# One deploy at a time.
+exec 9> .deploy.lock
+flock -n 9 || { echo "Another deploy is running." >&2; exit 1; }
+
+# The release that last finished deploying, not merely what is checked out: a deploy that failed half way has moved
+# the checkout already, and running it again said "Nothing to deploy" with the site still down.
+[ -s .deployed-release ] || git rev-parse HEAD > .deployed-release
+PREVIOUS=$(cat .deployed-release)
 git fetch --tags --quiet origin
 RELEASE=$(git rev-parse --verify "$TARGET^{commit}")
-if [ "$RELEASE" = "$PREVIOUS" ]; then
+if [ "$RELEASE" = "$PREVIOUS" ] && [ "$(git rev-parse HEAD)" = "$RELEASE" ] && [ ! -e storage/framework/down ]; then
     echo "Already on $TARGET ($RELEASE). Nothing to deploy."
     exit 0
 fi
@@ -33,6 +40,7 @@ echo "$PREVIOUS" > .previous-release
 
 DOWN=0
 WORKER_STOPPED=0
+MIGRATED=0
 on_error() {
     local line=$1
     {
@@ -75,6 +83,7 @@ if grep -q 'Pending' <<< "$PENDING"; then
         echo "No backup script at $BACKUP_SCRIPT; refusing to migrate without a backup." >&2
         false
     fi
+    MIGRATED=1
     php artisan migrate --force
 fi
 
@@ -94,9 +103,11 @@ URL=$(grep -E '^APP_URL=' .env | tail -n 1 | cut -d= -f2- | tr -d "\"' ")
 if ! curl -fsS --max-time 20 "$URL/up" > /dev/null; then
     echo "!! $URL/up is failing after the deploy. Check storage/logs and Administration → System health." >&2
     echo "   Roll back with: $0 $PREVIOUS" >&2
+    [ "$MIGRATED" = 0 ] || echo "   The database was changed by this release and that does not undo it: check that $PREVIOUS works with the new tables first, or restore the backup taken just before (DEPLOYMENT.md §8), losing what was recorded since." >&2
     exit 1
 fi
 
 trap - ERR
+echo "$RELEASE" > .deployed-release
 echo
 echo "Deployed $RELEASE (previous: $PREVIOUS). Now run the checks in DEPLOYMENT.md §10."

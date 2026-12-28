@@ -42,7 +42,7 @@ new class extends Component
 
     public string $newMeterNumber = '';
 
-    public string $newMeterInitialReading = '0.0000';
+    public string $newMeterInitialReading = '';
 
     public string $replacementReason = '';
 
@@ -87,7 +87,7 @@ new class extends Component
         $this->newMeterNumber = '';
 
         $this->newMeterInitialReading =
-            '0.0000';
+            '';
 
         $this->replacementReason = '';
 
@@ -399,7 +399,9 @@ new class extends Component
                         type="number"
                         min="0"
                         step="0.0001"
-                        label="New meter initial reading"
+                        label="New meter starting reading"
+                        placeholder="Number on the dial today"
+                        description:trailing="0 only if the dial shows 0."
                     />
 
                 </div>

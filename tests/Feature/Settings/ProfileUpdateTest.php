@@ -140,3 +140,14 @@ test('staff cannot delete their own account, so the audit trail of who recorded 
     expect(fn () => Livewire::test('pages::settings.delete-user-modal'))->toThrow(Exception::class);
     expect($user->fresh())->not->toBeNull();
 });
+
+test('an email saved with capitals still signs in', function () {
+    $user = User::factory()->create(['email' => 'before@example.com', 'role' => 'ADMIN', 'active' => true]);
+    User::factory()->create(['email' => 'taken@example.com']);
+    $this->actingAs($user);
+
+    $page = Livewire::test('pages::settings.profile')->set('email', ' Taken@Example.com ')->set('current_password', 'password')->call('updateProfileInformation')->assertHasErrors('email');
+    $page->set('email', 'Jane@Example.com')->set('current_password', 'password')->call('updateProfileInformation')->assertHasNoErrors();
+
+    expect($user->fresh()->email)->toBe('jane@example.com');
+});

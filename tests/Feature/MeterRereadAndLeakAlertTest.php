@@ -135,3 +135,33 @@ it('leaves leaks to staff by default: the high bill is held for them, and the cu
 
     expect(SmsMessage::query()->where('kind', 'leak_alert')->count())->toBe(0);
 });
+
+it('goes back to the monthly bill for the meter after one read again, saved or not', function (bool $saved) {
+    $again = ($this->meter)('1', 70);
+    $next = ($this->meter)('2', 40);
+    $this->travelTo(Carbon::parse('2026-11-05 10:00'));
+    $this->actingAs($this->admin);
+
+    $page = Livewire::test('meter-readings.record-reading')->call('selectConnection', $again->connection_id)->assertSet('readingPurpose', 'MONITORING');
+    if ($saved) {
+        $page->set('currentReading', '70.5')->call('recordReading')->assertHasNoErrors();
+        if ($page->get('pendingConfirmation') !== []) {
+            $page->call('confirmReading')->assertHasNoErrors();
+        }
+    }
+    $page->call('selectConnection', $next->connection_id)->assertSet('readingPurpose', 'BILLING')->assertSee('Save reading and create bill');
+
+    $page->call('selectConnection', $again->connection_id);
+    if (! $saved) {
+        $page->assertSet('readingPurpose', 'MONITORING')->call('clearSelection')->assertSet('readingPurpose', 'BILLING');
+    }
+})->with(['saved' => true, 'left without saving' => false]);
+
+it('keeps a check the administrator chose for the next meter', function () {
+    $one = ($this->meter)('1', 40);
+    $two = ($this->meter)('2', 40);
+    $this->actingAs($this->admin);
+
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $one->connection_id)->set('readingPurpose', 'MONITORING')
+        ->call('selectConnection', $two->connection_id)->assertSet('readingPurpose', 'MONITORING');
+});

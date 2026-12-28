@@ -7,6 +7,7 @@ use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -62,6 +63,16 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
             'hide_amounts' => 'boolean',
             'last_login_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Kept in small letters: sign-in looks an email up that way, so one saved as "Jane@..." could not sign in.
+     *
+     * @return Attribute<string, string>
+     */
+    protected function email(): Attribute
+    {
+        return Attribute::set(fn (string $value): string => mb_strtolower(trim($value)));
     }
 
     /**

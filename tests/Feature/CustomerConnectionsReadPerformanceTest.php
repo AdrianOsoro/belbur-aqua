@@ -173,7 +173,7 @@ it('locks form lifetime tokens against client reassignment', function (string $c
 it('rechecks customer ownership when a selected child opens or saves', function (string $action) {
     $component = $action === 'save' ? ($this->replacementUi)()
         ->set('oldMeterFinalReading', '100')->set('newMeterNumber', 'OWNERSHIP-NEW')
-        ->set('replacementReason', 'Damaged') : Livewire::test('admin.customers.replace-meter', [
+        ->set('newMeterInitialReading', '0')->set('replacementReason', 'Damaged') : Livewire::test('admin.customers.replace-meter', [
             'customerId' => $this->customer->id, 'connectionId' => $this->installation->connection_id,
             'installationId' => $this->installation->id,
         ]);

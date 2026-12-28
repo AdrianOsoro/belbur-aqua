@@ -461,14 +461,14 @@ new class extends Component
             <strong>{{ number_format($heldCount) }} bill {{ Str::plural('text', $heldCount) }} for {{ $periodLabel }} {{ $heldCount === 1 ? 'is' : 'are' }} waiting for approval.</strong>
             @if ($heldFirstDue) A text not sent by its bill's due date is dropped: the first is due {{ CarbonImmutable::parse($heldFirstDue)->format('j M Y') }}.@endif
             <x-slot:actions>
-                <flux:button size="sm" :href="route('admin.messages.bills', ['month' => $month])" wire:navigate>Review texts</flux:button>
+                <flux:button size="sm" variant="primary" :href="route('admin.messages.bills', ['month' => $month])" wire:navigate>Review texts</flux:button>
                 <flux:modal.trigger name="confirm-send-texts">
-                    <flux:button size="sm" variant="primary" icon="paper-airplane">Send all {{ number_format($heldCount) }}</flux:button>
+                    <flux:button size="sm" icon="paper-airplane">Send all {{ number_format($heldCount) }}</flux:button>
                 </flux:modal.trigger>
             </x-slot:actions>
         </x-ui.notice>
         <x-ui.confirm name="confirm-send-texts" title="Send {{ number_format($heldCount) }} bill {{ Str::plural('text', $heldCount) }}?" action="sendTexts({{ (int) $this->heldTexts()->max('id') }})" confirmLabel="Send texts">
-            <p>Every bill text for {{ $periodLabel }} still waiting is sent now, with each account's latest balance unless you edited it. Texts cannot be recalled once sent.</p>
+            <p>These texts were held so their bills could be checked first. Every bill text for {{ $periodLabel }} still waiting is sent now, with each account's latest balance unless you edited it. Texts cannot be recalled once sent.</p>
         </x-ui.confirm>
     @endif
 
