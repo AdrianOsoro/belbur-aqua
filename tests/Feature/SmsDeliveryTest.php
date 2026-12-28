@@ -77,9 +77,9 @@ it('lets an administrator dismiss a failed text from the overview, keeping it on
     $listed = fn () => collect(app(TodayChecklist::class)->forOverview())->firstWhere('key', 'sms-failed');
     $dismiss = fn () => $this->actingAs($admin)->followingRedirects()->post(route('admin.messages.dismiss', $this->message));
 
-    $this->actingAs($admin)->get(route('dashboard'))->assertOk()->assertSee('1 text did not reach the customer this week.')->assertSee('Dismiss');
+    $this->actingAs($admin)->get(route('dashboard'))->assertOk()->assertSee('Text not delivered')->assertSee('Dismiss');
     $this->travel(5)->minutes();
-    $dismiss()->assertOk()->assertSee('Dismissed. The text is still on Messages.')->assertDontSee('did not reach the customer');
+    $dismiss()->assertOk()->assertSee('Dismissed. The text is still on Messages.')->assertDontSee('Text not delivered');
 
     // Off the overview for everyone; on Messages as it was, still failed and still possible to try again.
     expect($listed())->toBeNull()->and($this->message->fresh())->status->toBe('FAILED')->error->toBe('Not delivered: the phone was off')

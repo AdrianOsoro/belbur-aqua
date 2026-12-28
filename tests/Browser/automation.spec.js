@@ -49,6 +49,6 @@ test('a customer page records a promise to pay from the More menu', async ({ pag
 
 test('the dashboard still loads with the new checks', async ({ page }) => {
     await page.goto('/dashboard');
-    await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
     await page.screenshot(shot('dashboard'));
 });

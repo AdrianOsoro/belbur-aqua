@@ -50,8 +50,8 @@ it('lists what needs the admin today, most urgent first', function () {
     app(WorkOrderService::class)->create(['type' => 'LEAK', 'priority' => 'URGENT'], $this->admin);
 
     // September's round ended on 25 October and it is still open: close it.
-    expect(($this->keys)())->toBe(['jobs', 'mpesa', 'disconnect', 'close']);
-    $this->get(route('dashboard'))->assertOk()->assertSee('Today')->assertSee('could not be matched');
+    expect(($this->keys)())->toBe(['jobs', 'disconnect', 'mpesa', 'close']);
+    $this->get(route('dashboard'))->assertOk()->assertSee('Needs you today')->assertSee('M-Pesa payment to match');
 });
 
 it('points out a disconnected customer who has paid up', function () {
@@ -102,7 +102,7 @@ it('lists exactly who an alert is about, most urgent first, and links to a page 
         ->assertSee('Smaller Debt')->assertDontSee('Auto Customer');
     expect(array_column(collect(app(TodayChecklist::class)->items())->firstWhere('key', 'disconnect')['rows'], 'label'))->toBe(['Smaller Debt']);
 
-    $this->get(route('dashboard'))->assertOk()->assertSee('Show who')->assertSee('Smaller Debt');
+    $this->get(route('dashboard'))->assertOk()->assertSee('Customer over 30 days late')->assertSee('due=unsent', false);
 });
 
 it('opens a record in its own window from the full-width lists', function () {

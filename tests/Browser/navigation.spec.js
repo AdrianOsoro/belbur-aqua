@@ -3,7 +3,7 @@ import { expect, livewireUpdate, navigateSidebar, test, wireNavigate } from './h
 
 test('critical admin workspaces and customer account navigation keep the same Livewire document', async ({ page, fixtures }) => {
     await page.goto('/dashboard');
-    await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
     await navigateSidebar(page, 'Customers', '/admin/customers', 'Customers');
 
     await livewireUpdate(page, () => page.getByLabel('Search customers', { exact: true }).fill(fixtures.customers.owing.number), { property: 'search' });
@@ -38,11 +38,12 @@ test('critical admin workspaces and customer account navigation keep the same Li
         ['Messages', '/admin/messages', 'Messages'],
         ['Staff', '/admin/staff', 'Staff'],
         ['Activity log', '/admin/activity', 'Activity log'],
-        ['Overview', '/dashboard', 'Business overview'],
+        ['Overview', '/dashboard', 'Overview'],
         ['Customers', '/admin/customers', 'Customers'],
     ]) {
         await navigateSidebar(page, label, pathname, heading);
-        await expect(page.locator('#ba-local-date')).not.toHaveText('');
+        // The overview has the date under its own heading.
+        await expect(page.locator(label === 'Overview' ? '.ba-header p' : '#ba-local-date')).not.toHaveText('');
     }
 });
 
