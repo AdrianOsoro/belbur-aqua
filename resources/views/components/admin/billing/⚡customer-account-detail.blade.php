@@ -239,7 +239,7 @@ new class extends CustomerEditingComponent
             {{-- The account: the balance first and largest, then what is overdue and the last payment. --}}
             <div class="rounded-xl bg-surface-subtle p-4">
                 <p class="text-sm text-zinc-600">Account balance</p>
-                <p class="mt-1 text-3xl font-semibold tracking-tight text-ink"><x-ui.money :amount="$balance" balance /></p>
+                <p class="mt-1 text-2xl font-semibold tracking-tight text-ink"><x-ui.money :amount="$balance" balance /></p>
                 <dl class="mt-4 grid grid-cols-2 gap-3 text-sm">
                     <div>
                         <dt class="text-zinc-600">Overdue</dt>

@@ -23,7 +23,7 @@
         @endif
     </svg>
     <span class="relative text-center leading-none" aria-hidden="true">
-        <span class="block text-2xl @5xl:text-3xl font-semibold tracking-tight text-ink">{{ $percent === null ? '—' : number_format($percent, 0).'%' }}</span>
+        <span class="block text-2xl font-semibold tracking-tight text-ink">{{ $percent === null ? '—' : number_format($percent, 0).'%' }}</span>
         @if ($caption)<span class="mt-1 block text-xs font-normal text-zinc-500">{{ $caption }}</span>@endif
     </span>
 </span>

@@ -391,6 +391,9 @@
 ============================================================ */
 
 .ba-main {
+    /* Ordinary text is 14px on every page. Text with no size of its own fell back to the browser's 16px. */
+    font-size: 14px;
+
     width: 100%;
 
     max-width: none;

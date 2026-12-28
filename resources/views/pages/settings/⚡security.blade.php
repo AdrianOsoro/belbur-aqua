@@ -226,7 +226,7 @@ new #[Title('Security settings')] class extends Component {
 
         @if ($canManageTwoFactor)
             <section class="mt-12">
-                <flux:heading>{{ __('Two-factor sign-in') }}</flux:heading>
+                <flux:heading level="2" size="lg">{{ __('Two-factor sign-in') }}</flux:heading>
                 <flux:subheading>{{ __('A code from an app on your phone, asked for after your password.') }}</flux:subheading>
 
                 <div class="flex flex-col w-full mx-auto space-y-6 text-sm" wire:cloak>
@@ -268,7 +268,7 @@ new #[Title('Security settings')] class extends Component {
 
         @if ($canManagePasskeys)
             <section class="mt-12">
-                <flux:heading>{{ __('Passkeys') }}</flux:heading>
+                <flux:heading level="2" size="lg">{{ __('Passkeys') }}</flux:heading>
                 <flux:subheading>{{ __('Sign in with your phone or computer\'s fingerprint, face or PIN instead of a password.') }}</flux:subheading>
 
                 <div class="mt-6 flex flex-col w-full mx-auto space-y-6 text-sm" wire:cloak>

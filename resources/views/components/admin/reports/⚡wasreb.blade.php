@@ -237,7 +237,7 @@ new #[Title('WASREB report')] class extends Component
         <details x-ref="figures" wire:ignore.self class="group/fold scroll-mt-20" aria-labelledby="figures-heading">
             <summary class="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 [&::-webkit-details-marker]:hidden">
                 <flux:icon name="chevron-right" variant="micro" class="size-4 text-zinc-500 transition-transform group-open/fold:rotate-90" />
-                <flux:heading level="2" id="figures-heading">Figures to enter for {{ $report['label'] }}</flux:heading>
+                <flux:heading level="2" size="lg" id="figures-heading">Figures to enter for {{ $report['label'] }}</flux:heading>
                 <flux:badge size="sm" :color="$toEnter > 0 ? 'amber' : 'green'">{{ $entered }} of {{ count(\App\Models\WasrebFigure::FIGURES) }} entered</flux:badge>
             </summary>
             <div class="space-y-4 border-t border-zinc-100 p-5">
@@ -265,7 +265,7 @@ new #[Title('WASREB report')] class extends Component
         <details x-ref="categories" wire:ignore.self class="group/fold scroll-mt-20" aria-labelledby="categories-heading">
             <summary class="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 [&::-webkit-details-marker]:hidden">
                 <flux:icon name="chevron-right" variant="micro" class="size-4 text-zinc-500 transition-transform group-open/fold:rotate-90" />
-                <flux:heading level="2" id="categories-heading">Staff and running costs</flux:heading>
+                <flux:heading level="2" size="lg" id="categories-heading">Staff and running costs</flux:heading>
             </summary>
             <div class="space-y-4 border-t border-zinc-100 p-5">
                 <flux:text>Choose how each expense counts, for every year. Not running costs: assets bought, loans, depreciation and provisions.</flux:text>
@@ -302,7 +302,7 @@ new #[Title('WASREB report')] class extends Component
         <details x-ref="sources" wire:ignore.self class="group/fold scroll-mt-20" aria-labelledby="sources-heading">
             <summary class="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 [&::-webkit-details-marker]:hidden">
                 <flux:icon name="chevron-right" variant="micro" class="size-4 text-zinc-500 transition-transform group-open/fold:rotate-90" />
-                <flux:heading level="2" id="sources-heading">Sources</flux:heading>
+                <flux:heading level="2" size="lg" id="sources-heading">Sources</flux:heading>
             </summary>
             <div class="space-y-4 border-t border-zinc-100 p-5">
                 <flux:text>Formulas and limits are from WASREB's reports, for a provider with under 5,000 connections.</flux:text>

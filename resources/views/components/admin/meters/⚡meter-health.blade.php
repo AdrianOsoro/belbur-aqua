@@ -157,7 +157,7 @@ new #[Title('Meter health')] class extends Component
         @if ($faulty->isNotEmpty())
             <section class="ba-card p-5" aria-labelledby="faults-heading">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
-                    <h2 id="faults-heading" class="text-base font-semibold text-ink">May have a fault</h2>
+                    <h2 id="faults-heading" class="text-lg font-semibold text-ink">May have a fault</h2>
                     @if ($faulty->count() > 6)
                         <flux:button size="sm" variant="ghost" wire:click="seeAll('oldest', true)" x-on:click="document.getElementById('all-meters').scrollIntoView({ behavior: 'smooth' })">See all {{ number_format($faulty->count()) }}</flux:button>
                     @endif
@@ -178,13 +178,13 @@ new #[Title('Meter health')] class extends Component
 
         <div class="grid gap-5 lg:grid-cols-2">
             <section class="ba-card min-w-0 p-5" aria-labelledby="ages-heading">
-                <h2 id="ages-heading" class="mb-4 text-base font-semibold text-ink">Age of meters</h2>
+                <h2 id="ages-heading" class="mb-4 text-lg font-semibold text-ink">Age of meters</h2>
                 <x-chart.columns :labels="array_map(fn ($age) => str_replace(['Under ', 'Over ', ' months', ' years'], ['<', '>', 'm', 'y'], $age), array_keys($ages))" :titles="array_keys($ages)" unit="count" label-heading="Age" caption="Meters by age" all-values
                     :series="[['name' => 'Meters', 'color' => 'var(--color-accent)', 'values' => array_values($ages)]]" />
             </section>
 
             <section class="ba-card min-w-0 p-5" aria-labelledby="zones-heading">
-                <h2 id="zones-heading" class="mb-4 text-base font-semibold text-ink">Where they are</h2>
+                <h2 id="zones-heading" class="mb-4 text-lg font-semibold text-ink">Where they are</h2>
                 <x-chart.bars unit="count" color="var(--color-accent)" caption="Meters by zone" name="Meters" label-heading="Zone"
                     :rows="$zones->map(fn ($z) => ['label' => $z['name'], 'value' => $z['meters'], 'note' => 'About '.mb_strtolower(MeterHealth::age($z['age'])).' old'.($z['use'] === null ? '' : ', '.number_format($z['use'], 1).' m³ a month')])->all()" />
             </section>
@@ -195,7 +195,7 @@ new #[Title('Meter health')] class extends Component
                 {{-- The least used are drawn against typical use, or the smallest would look like full bars. --}}
                 @php($peak = max(0.0001, (float) $card['rows']->max($card['value']), $card['order'] === 'least' ? (float) $typicalUse : 0.0))
                 <section class="ba-card flex min-w-0 flex-col p-5" aria-labelledby="card-{{ $card['order'] }}" wire:key="card-{{ $card['order'] }}">
-                    <h2 id="card-{{ $card['order'] }}" class="text-base font-semibold text-ink">{{ $card['title'] }}</h2>
+                    <h2 id="card-{{ $card['order'] }}" class="text-lg font-semibold text-ink">{{ $card['title'] }}</h2>
                     <p class="text-xs text-zinc-500">{{ $card['text'] }}</p>
                     @if ($card['rows']->isEmpty())
                         <p class="mt-4 text-sm text-zinc-500">No bills yet.</p>
