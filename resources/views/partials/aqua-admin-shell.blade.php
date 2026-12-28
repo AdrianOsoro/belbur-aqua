@@ -147,7 +147,7 @@
         {{-- =====================================================
             TOP APPLICATION HEADER
         ====================================================== --}}
-        <header @class(['ba-header', 'is-plain' => $__env->yieldPushContent('page-heading') !== ''])>
+        <header class="ba-header">
 
             @php
                 $current = \App\Support\AdminNavigation::current();
@@ -156,13 +156,6 @@
                 $sectionTabs = \App\Support\AdminNavigation::tabs();
                 $tabCounts = $sectionTabs === [] ? [] : \App\Support\AdminNavigation::routeCounts();
             @endphp
-            {{-- A page that brings its own heading (the overview) has it here, with its buttons, in place of the trail. --}}
-            @php
-                $pageHeading = $__env->yieldPushContent('page-heading');
-            @endphp
-            @if ($pageHeading !== '')
-                <div class="min-w-0">{!! $pageHeading !!}</div>
-            @else
             <div class="ba-breadcrumb">
                 <span>{{ $current['group'] ?? 'Belbur Aqua' }}</span>
                 <span class="ba-divider" aria-hidden="true">/</span>
@@ -177,7 +170,6 @@
                     </nav>
                 @endif
             </div>
-            @endif
 
             <div class="ba-header-right">
 
@@ -188,8 +180,7 @@
                     <span class="ba-eye-label"><span class="ba-eye-hidden">Show amounts</span><span class="ba-eye-shown">Hide amounts</span></span>
                 </button>
 
-                @if ($pageHeading === '')<time id="ba-local-date">{{ \App\Support\BusinessDate::today()->format('j M Y') }}</time>@endif
-                @stack('page-actions')
+                <time id="ba-local-date">{{ \App\Support\BusinessDate::today()->format('j M Y') }}</time>
 
 
                 <span class="ba-avatar">

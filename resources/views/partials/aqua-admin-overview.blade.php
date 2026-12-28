@@ -3,8 +3,8 @@
     money, the bills, who is late and the meters read. Nothing else goes here: the detail is one click away. Data: App\Queries\AdminOverview.
 --}}
 @php
-    $card = 'relative min-w-0 rounded-xl border border-line bg-white p-4 sm:px-5';
-    $line = 'flex min-h-11 w-full items-center gap-3.5 rounded-lg px-2.5 py-1.5 hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-accent';
+    $card = 'relative min-w-0 rounded-xl border border-line bg-white p-4 shadow-sm sm:px-5';
+    $line = 'flex min-h-11 w-full lg:min-h-10 items-center gap-3.5 rounded-lg px-2.5 py-1.5 hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-accent';
     $shown = 5;
     $justNow = now()->subMinutes(15);
     $latest = $history === [] ? null : $history[count($history) - 1];
@@ -15,23 +15,14 @@
     $readPercent = $readingsExpected > 0 ? intdiv($readingsDone * 100, $readingsExpected) : 0;
 @endphp
 
-@push('page-heading')
-    <flux:heading size="xl" level="1">Overview</flux:heading>
-    <p class="text-sm whitespace-nowrap text-zinc-500"><span class="max-sm:hidden">{{ \App\Support\BusinessDate::today()->format('l j F') }}</span><span class="sm:hidden">{{ \App\Support\BusinessDate::today()->format('D j M') }}</span></p>
-@endpush
-
-@push('page-actions')
-    <flux:button class="max-lg:hidden!" icon="clipboard-document-check" :href="route('readings.record')" wire:navigate>Record reading</flux:button>
-    <flux:button class="max-lg:hidden!" variant="primary" icon="banknotes" :href="route('admin.payments.record')" wire:navigate>Record payment</flux:button>
-@endpush
-
 {{-- The boxes follow the width of the page itself (@container), so they fit with the menu open, at any zoom. --}}
-<div class="@container space-y-4">
-    {{-- On a phone or tablet the header has no room for these two. --}}
-    <div class="grid grid-cols-2 gap-2.5 lg:hidden">
-        <flux:button icon="clipboard-document-check" :href="route('readings.record')" wire:navigate>Record reading</flux:button>
-        <flux:button variant="primary" icon="banknotes" :href="route('admin.payments.record')" wire:navigate>Record payment</flux:button>
-    </div>
+<div class="@container space-y-6">
+    <x-ui.page-header title="Overview" description="What needs doing, and how the month is going.">
+        <x-slot:actions>
+            <flux:button icon="clipboard-document-check" :href="route('readings.record')" wire:navigate>Record reading</flux:button>
+            <flux:button variant="primary" icon="banknotes" :href="route('admin.payments.record')" wire:navigate>Record payment</flux:button>
+        </x-slot:actions>
+    </x-ui.page-header>
 
     <div class="grid grid-cols-[minmax(0,1fr)] gap-4 @2xl:grid-cols-12">
         <section class="{{ $card }} @2xl:col-span-6 @3xl:col-span-7" aria-labelledby="today-heading">
@@ -43,7 +34,7 @@
             @foreach (array_chunk($checklist, $shown) as $part => $items)
                 @if ($part === 1)
                     <details class="group/more">
-                        <summary class="flex min-h-11 cursor-pointer list-none items-center gap-1 px-1 font-semibold text-accent [&::-webkit-details-marker]:hidden"><span class="group-open/more:hidden">Show {{ count($checklist) - $shown }} more</span><span class="hidden group-open/more:inline">Show fewer</span></summary>
+                        <summary class="flex min-h-11 cursor-pointer list-none items-center gap-1 text-sm font-medium text-accent [&::-webkit-details-marker]:hidden"><span class="group-open/more:hidden">Show {{ count($checklist) - $shown }} more</span><span class="hidden group-open/more:inline">Show fewer</span></summary>
                 @endif
                 <ul class="-mx-2.5">
                     @foreach ($items as $item)
@@ -84,29 +75,12 @@
             @else
                 <ul class="-mx-2.5">
                     @foreach ($done as $item)
-                        <li @class(['flex min-h-11 items-center gap-3 rounded-lg px-2.5 py-1.5 text-ink', 'bg-green-50' => $item['at']->gte($justNow)]) title="{{ $item['at']->timezone(\App\Support\BusinessDate::timezone())->format('H:i') }}">
-                            <flux:icon name="check-circle" class="size-6 text-green-700" aria-hidden="true" /><span class="min-w-0 flex-1">{{ $item['text'] }}</span><span class="shrink-0 text-sm text-zinc-500">{{ $item['when'] }}</span>
+                        <li @class(['flex min-h-11 items-center gap-3 rounded-lg px-2.5 py-1.5 text-ink lg:min-h-10', 'bg-green-50' => $item['at']->gte($justNow)]) title="{{ $item['at']->timezone(\App\Support\BusinessDate::timezone())->format('H:i') }}">
+                            <flux:icon name="check-circle" class="size-5 text-green-700" aria-hidden="true" /><span class="min-w-0 flex-1">{{ $item['text'] }}</span><span class="shrink-0 text-xs text-zinc-500">{{ $item['when'] }}</span>
                         </li>
                     @endforeach
                 </ul>
             @endif
-        </section>
-
-        {{-- Bills go out at the end of a month and are paid in the next, so the ring is the latest bills, not this month's money. --}}
-        <section class="{{ $card }} flex flex-col @2xl:col-span-6 @3xl:col-span-5" aria-labelledby="money-heading">
-            @include('partials.overview-card', ['id' => 'money-heading', 'title' => 'Collections', 'icon' => 'banknotes', 'tile' => 'bg-accent-soft text-accent-strong', 'note' => $calendarMonth->format('F')])
-            <div class="flex flex-1 items-center gap-3 py-2 min-[375px]:gap-4 @5xl:gap-8">
-                <x-chart.ring :percent="$latest['share'] ?? null" class="size-28 min-[375px]:size-32 @5xl:size-40" :caption="$latest === null ? 'no bills yet' : 'of '.$latest['month']->format('M').' paid'"
-                    :summary="$latest === null ? 'No bills yet' : number_format($latest['share'] ?? 0, 0).'% of '.$latest['month']->format('F').' bills paid'.($latest['due'] ? '' : ' so far')" />
-                <dl class="min-w-0 flex-1 space-y-3">
-                    @foreach ([['Money received', $collected, 'text-green-800', route('admin.money-flow')], ['Still owed', $owed, 'text-amber-800', route('admin.customers.index', ['balance' => 'OWING', 'sort' => 'BALANCE_HIGH'])]] as [$label, $amount, $colour, $url])
-                        <div class="relative">
-                            <dt class="text-zinc-600"><a href="{{ $url }}" wire:navigate class="after:absolute after:inset-0 hover:underline">{{ $label }}</a></dt>
-                            <dd class="text-xl font-semibold whitespace-nowrap tabular-nums max-[374px]:text-base @5xl:text-2xl {{ $colour }}"><x-ui.money :amount="$amount" whole /></dd>
-                        </div>
-                    @endforeach
-                </dl>
-            </div>
         </section>
 
         <section class="{{ $card }} @2xl:col-span-6 @3xl:col-span-7" aria-labelledby="paid-heading">
@@ -119,29 +93,46 @@
             @endif
         </section>
 
-        <section class="{{ $card }} @2xl:col-span-6" aria-labelledby="overdue-heading">
+        {{-- Bills go out at the end of a month and are paid in the next, so the ring is the latest bills, not this month's money. --}}
+        <section class="{{ $card }} flex flex-col @2xl:col-span-6 @3xl:col-span-5" aria-labelledby="money-heading">
+            @include('partials.overview-card', ['id' => 'money-heading', 'title' => 'Collections', 'icon' => 'banknotes', 'tile' => 'bg-accent-soft text-accent-strong', 'note' => $calendarMonth->format('F')])
+            <div class="flex flex-1 items-center gap-5 py-2 @5xl:gap-6">
+                <x-chart.ring :percent="$latest['share'] ?? null" class="size-28" :caption="$latest === null ? 'no bills yet' : 'of '.$latest['month']->format('M').' paid'"
+                    :summary="$latest === null ? 'No bills yet' : number_format($latest['share'] ?? 0, 0).'% of '.$latest['month']->format('F').' bills paid'.($latest['due'] ? '' : ' so far')" />
+                <dl class="min-w-0 flex-1 space-y-3">
+                    @foreach ([['Money received', $collected, 'text-green-800', route('admin.money-flow')], ['Still owed', $owed, 'text-amber-800', route('admin.customers.index', ['balance' => 'OWING', 'sort' => 'BALANCE_HIGH'])]] as [$label, $amount, $colour, $url])
+                        <div class="relative">
+                            <dt class="text-sm text-zinc-500"><a href="{{ $url }}" wire:navigate class="after:absolute after:inset-0 hover:underline">{{ $label }}</a></dt>
+                            <dd class="text-xl font-semibold whitespace-nowrap tabular-nums max-[374px]:text-base {{ $colour }}"><x-ui.money :amount="$amount" whole /></dd>
+                        </div>
+                    @endforeach
+                </dl>
+            </div>
+        </section>
+
+        <section class="{{ $card }} @2xl:col-span-6 @3xl:col-span-7" aria-labelledby="overdue-heading">
             @include('partials.overview-card', ['id' => 'overdue-heading', 'title' => 'Customers overdue', 'icon' => 'clock', 'tile' => 'bg-red-100 text-red-800', 'whole' => true, 'url' => route('admin.customers.index', ['balance' => 'OWING', 'sort' => 'BALANCE_HIGH'])])
-            <p class="flex flex-wrap items-baseline gap-x-2 text-zinc-600"><span class="text-2xl leading-none font-semibold text-ink">{{ number_format($overdue) }}</span>{{ Str::plural('customer', $overdue) }}<span class="ms-auto text-sm whitespace-nowrap">{{ number_format($disconnected) }} disconnected</span></p>
+            <p class="flex flex-wrap items-baseline gap-x-2 text-zinc-600"><span class="text-xl leading-none font-semibold text-ink">{{ number_format($overdue) }}</span>{{ Str::plural('customer', $overdue) }}<span class="ms-auto text-xs whitespace-nowrap text-zinc-500">{{ number_format($disconnected) }} disconnected</span></p>
             @if ($overdue > 0)
-                <div class="mt-3 flex h-3 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
+                <div class="mt-3 flex h-2 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
                     @if ($recent > 0)<span class="bg-amber-400" style="flex: {{ $recent }} 1 0%"></span>@endif
-                    @if ($overdueLong > 0)<span class="bg-red-600" style="flex: {{ $overdueLong }} 1 0%"></span>@endif
+                    @if ($overdueLong > 0)<span class="bg-danger" style="flex: {{ $overdueLong }} 1 0%"></span>@endif
                 </div>
-                <p class="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-sm text-zinc-600">
-                    <span class="inline-flex items-center gap-1.5"><span class="size-3 rounded-sm bg-amber-400" aria-hidden="true"></span>{{ number_format($recent) }} under {{ $days }} days</span>
-                    <span class="inline-flex items-center gap-1.5"><span class="size-3 rounded-sm bg-red-600" aria-hidden="true"></span>{{ number_format($overdueLong) }} for {{ $days }} days or more</span>
+                <p class="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-xs text-zinc-500">
+                    <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-amber-400" aria-hidden="true"></span>{{ number_format($recent) }} under {{ $days }} days</span>
+                    <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-danger" aria-hidden="true"></span>{{ number_format($overdueLong) }} for {{ $days }} days or more</span>
                 </p>
             @else
                 <p class="mt-2.5 text-sm text-green-800">No water bills are overdue.</p>
             @endif
         </section>
 
-        <section class="{{ $card }} @2xl:col-span-6" aria-labelledby="read-heading">
+        <section class="{{ $card }} @2xl:col-span-6 @3xl:col-span-5" aria-labelledby="read-heading">
             @include('partials.overview-card', ['id' => 'read-heading', 'title' => 'Meters read', 'icon' => 'clipboard-document-check', 'tile' => 'bg-sky-100 text-sky-800', 'note' => $month->format('F'), 'whole' => true, 'url' => route('admin.billing.run')])
             @if ($readingsExpected > 0)
-                <p class="flex items-baseline gap-2 text-zinc-600"><span class="text-2xl leading-none font-semibold text-ink">{{ number_format($readingsDone) }}</span>of {{ number_format($readingsExpected) }}<span class="ms-auto font-semibold text-accent-strong">{{ $readPercent }}%</span></p>
-                <flux:progress :value="$readPercent" class="mt-3 h-3 bg-accent-soft" aria-labelledby="read-heading" />
-                <p class="mt-2.5 text-sm text-zinc-600">{{ $toRead === 0 ? 'All read' : number_format($toRead).' still to read' }}@if ($metersOff > 0). {{ $metersOff === 1 ? '1 disconnected meter is' : number_format($metersOff).' disconnected meters are' }} not counted.@endif</p>
+                <p class="flex items-baseline gap-2 text-zinc-600"><span class="text-xl leading-none font-semibold text-ink">{{ number_format($readingsDone) }}</span>of {{ number_format($readingsExpected) }}<span class="ms-auto font-semibold text-accent-strong">{{ $readPercent }}%</span></p>
+                <flux:progress :value="$readPercent" class="mt-3 h-2 bg-accent-soft" aria-labelledby="read-heading" />
+                <p class="mt-2.5 text-xs text-zinc-500">{{ $toRead === 0 ? 'All read' : number_format($toRead).' still to read' }}@if ($metersOff > 0). {{ $metersOff === 1 ? '1 disconnected meter is' : number_format($metersOff).' disconnected meters are' }} not counted.@endif</p>
             @else
                 <p class="text-zinc-600">No meters to read yet.</p>
             @endif

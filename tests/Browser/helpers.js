@@ -80,8 +80,7 @@ export async function wireNavigate(page, link, pathname, heading) {
 
     await link.click();
     await expect(page).toHaveURL(`${baseURL}${pathname}`);
-    // The overview's heading is in the page header, beside its buttons; every other page's is in main.
-    await expectContentHeading(page.locator(heading === 'Overview' ? '.ba-header' : 'main'), heading);
+    await expectContentHeading(page.locator('main'), heading);
 
     await expect.poll(() =>
         page.evaluate(() => window.__browserTest.navigations)
