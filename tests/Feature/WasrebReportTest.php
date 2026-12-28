@@ -192,9 +192,9 @@ it('says plainly that the year is incomplete, and counts only the months the app
 
     expect($report['monthsCounted'])->toBe(3)
         ->and($report['period'])->toBe('September 2026 to November 2026 (3 of 12 months)')
-        ->and($report['notes'][0])->toContain('before the app went live: its first bills are for September 2026')
+        ->and($report['notes'][0])->toContain('first bills are for September 2026')
         ->and($report['notes'][1])->toContain('run to the end of November 2026')
-        ->and($report['notes'][2])->toContain('3 of the year\'s 12 months');
+        ->and($report['notes'][2])->toContain('all 12 months; this covers 3');
     expect(collect($report['months'])->map(fn (array $m) => $m['month']->format('Y-m'))->all())->toBe(['2026-09', '2026-10', '2026-11']);
 
     // The year before go-live has nothing: no indicator gets a number, and each says why.
@@ -210,10 +210,10 @@ it('never fills in a missing figure: the indicator says what to enter', function
     ExpenseCategory::query()->where('name', 'Salaries')->update(['wasreb_class' => null]);
     $i = wasrebIndicators();
 
-    expect($i['coverage']['value'])->toBeNull()->and($i['coverage']['missing'])->toBe(['Enter the people living in the service area.'])
-        ->and($i['staff']['value'])->toBeNull()->and($i['staff']['missing'])->toBe(['Enter the number of staff.'])
-        ->and($i['water_quality']['value'])->toBeNull()->and($i['water_quality']['missing'])->toBe(['Enter the residual chlorine tests planned for the year.'])
-        ->and($i['personnel']['value'])->toBeNull()->and($i['personnel']['missing'])->toBe(['Mark which expense categories are staff costs (below).']);
+    expect($i['coverage']['value'])->toBeNull()->and($i['coverage']['missing'])->toBe(['Enter people in the service area.'])
+        ->and($i['staff']['value'])->toBeNull()->and($i['staff']['missing'])->toBe(['Enter number of staff.'])
+        ->and($i['water_quality']['value'])->toBeNull()->and($i['water_quality']['missing'])->toBe(['Enter chlorine tests planned.'])
+        ->and($i['personnel']['value'])->toBeNull()->and($i['personnel']['missing'])->toBe(['Mark which expenses are staff costs.']);
     // Salaries are now an ordinary running cost: O&M is unchanged at 7,000.
     expect($i['om_coverage']['value'])->toBe('171.4');
 });
@@ -258,6 +258,16 @@ it('is for administrators only, and changes how a category counts from the page'
         ->and(Activity::query()->where('subject_type', 'ExpenseCategory')->where('subject_id', (string) $pipes->id)->where('action', 'updated')->exists())->toBeTrue();
     // The pipes now count as O&M: 7,000 + 5,000 = 12,000, so coverage is 12,000 ÷ 12,000 = 100.0%.
     expect(wasrebIndicators()['om_coverage']['value'])->toBe('100.0');
+});
+
+it('shows each indicator as one row, with its working folded under it, and says how many figures are missing', function () {
+    $page = Livewire::test('admin.reports.wasreb')->assertDontSee('overflow-x-auto', false)
+        ->assertSeeInOrder(['Metering ratio', '80.0%', 'Poor', 'Good 100%, poor below 95%', 'Worked out:', '4 ÷ 5 × 100 = 80.0%'])
+        ->assertSee('5 of 5 entered')->assertDontSee('missing figure');
+    expect(substr_count($page->html(), 'data-working '))->toBe(count(wasrebIndicators()));
+
+    WasrebFigure::query()->where('figure', 'staff')->delete();
+    Livewire::test('admin.reports.wasreb')->assertSee('4 of 5 entered')->assertSee('Enter 1 missing figure')->assertSee('Enter number of staff.');
 });
 
 it('exports the CSV with exactly the workbook\'s indicator rows, and the workbook with an About sheet', function () {

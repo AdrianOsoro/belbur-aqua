@@ -31,15 +31,15 @@ class WasrebFigure extends Model
      */
     public const FIGURES = [
         'population_service_area' => ['label' => 'People living in the service area', 'unit' => 'people', 'whole' => true,
-            'help' => 'From the census for the sub-locations you are licensed to serve. For water coverage.'],
+            'help' => 'From the census, for your licensed area.'],
         'household_size' => ['label' => 'People per household', 'unit' => 'people', 'whole' => false,
-            'help' => 'The census average household size for the area. People served are the active connections times this. For water coverage.'],
+            'help' => 'The census average for the area.'],
         'staff' => ['label' => 'Staff at the end of the year', 'unit' => 'staff', 'whole' => true,
-            'help' => 'Everyone employed, full or part time, including casuals. For staff per 1,000 connections.'],
+            'help' => 'Everyone, including part-time and casual staff.'],
         'chlorine_tests_planned' => ['label' => 'Residual chlorine tests planned for the year', 'unit' => 'tests', 'whole' => true,
-            'help' => 'As in your approved water quality monitoring plan. For drinking water quality.'],
+            'help' => 'From your approved testing plan.'],
         'bacteriological_tests_planned' => ['label' => 'Bacteriological (E. coli) tests planned for the year', 'unit' => 'tests', 'whole' => true,
-            'help' => 'As in your approved water quality monitoring plan. For drinking water quality.'],
+            'help' => 'From your approved testing plan.'],
     ];
 
     protected $fillable = ['financial_year', 'figure', 'value', 'note', 'recorded_by'];

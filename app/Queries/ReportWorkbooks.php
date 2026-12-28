@@ -227,7 +227,7 @@ final class ReportWorkbooks
         }
         $classes = ExpenseCategory::WASREB_CLASSES;
         $categories = array_map(fn (array $c): array => [$c['name'], $c['class'] !== null ? $classes[$c['class']] : 'Running cost (O&M)', $c['amount']], $report['categories']);
-        $about = [...$report['notes'], 'Water service provider performance indicators as WASREB (the Water Services Regulatory Board) defines them, for the financial year 1 July '.$year.' to 30 June '.($year + 1).'. Bands are WASREB\'s for a small provider (under 5,000 connections): good, satisfactory, poor.'];
+        $about = [...$report['notes'], 'Water service provider performance indicators as WASREB (the Water Services Regulatory Board) defines them, for the financial year 1 July '.$year.' to 30 June '.($year + 1).'. Bands are WASREB\'s for a small provider (under 5,000 connections): good, poor, and satisfactory for anything in between.'];
         foreach ($report['indicators'] as $indicator) {
             $about[] = $indicator['name'].': '.$indicator['formula'].'. Bands: '.$indicator['bands'].'.';
         }

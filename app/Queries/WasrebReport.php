@@ -108,17 +108,17 @@ final class WasrebReport
         $notes = [];
         if ($count === 0) {
             $notes[] = $goLive === null || $goLive->greaterThan($fyEnd)
-                ? 'The app holds no bills for '.self::label($year).' (it went live later), so nothing here can be worked out from it.'
-                : 'No month of '.self::label($year).' is complete yet: the first month\'s meter reading round is still going.';
+                ? 'The app holds no bills for '.self::label($year).': it was not in use yet.'
+                : 'No month of '.self::label($year).' is complete yet: meters are still being read.';
         } else {
             if ($first->greaterThan($fyStart)) {
-                $notes[] = 'The year began on 1 July '.$year.', before the app went live: its first bills are for '.$goLive->format('F Y').'. Only the months the app has are counted.';
+                $notes[] = 'The app\'s first bills are for '.$goLive->format('F Y').', so earlier months are not counted.';
             }
             if ($last->lessThan($fyEnd)) {
-                $notes[] = 'The year is not over: the figures run to the end of '.$last->format('F Y').', the last month whose meter reading round is done. They will change as the year goes on.';
+                $notes[] = 'The year is not over: figures run to the end of '.$last->format('F Y').' and will change.';
             }
             if ($count < 12) {
-                $notes[] = 'So this covers '.$count.' of the year\'s 12 months ('.$first->format('F Y').($count > 1 ? ' to '.$last->format('F Y') : '').'). A WASREB return is for the whole year.';
+                $notes[] = 'WASREB needs all 12 months; this covers '.$count.'.';
             }
         }
 
@@ -253,29 +253,29 @@ final class WasrebReport
         $household = isset($figures['household_size']) ? (string) $figures['household_size']->value : null;
         $missing = [];
         if ($population === null) {
-            $missing[] = 'Enter the people living in the service area.';
+            $missing[] = 'Enter people in the service area.';
         }
         if ($household === null) {
-            $missing[] = 'Enter the people per household.';
+            $missing[] = 'Enter people per household.';
         }
         if ($last === null) {
-            $missing[] = 'No month of the year is in the app yet.';
+            $missing[] = 'No complete month yet.';
         }
         $value = null;
-        $formula = 'People served ÷ people in the service area × 100, where people served = active connections × people per household';
+        $formula = 'People served ÷ people in the service area. People served = active connections × people per household';
         if ($missing === [] && Decimal::compare((string) $population, '0') > 0) {
             $served = Decimal::multiply((string) $connections['active'], (string) $household);
             $value = self::percent($served, (string) $population);
             $formula .= ': '.number_format($connections['active']).' × '.Decimal::quantity((string) $household, 2).' = '.Decimal::quantity($served, 2).' people; '
                 .Decimal::quantity($served, 2).' ÷ '.Decimal::quantity((string) $population, 2).' × 100 = '.$value.'%';
         } elseif ($missing === []) {
-            $missing[] = 'The service area\'s population is entered as 0.';
+            $missing[] = 'People in the service area is entered as 0.';
         }
 
         return self::indicator('coverage', 'Water coverage', 'Quality of service', $value, '%', $formula,
-            'Active connections from the app (connections with water on at the end of '.($last?->format('F Y') ?? 'the year').'); population and household size entered for the year.',
-            $value === null ? null : self::band($value, good: ['>', '90'], satisfactory: ['>=', '80']), 'Good above 90%; satisfactory 80–90%; poor below 80%',
-            ['The app records individual connections only. WASREB also counts people served by yard taps, kiosks and shared (multi-dwelling) connections; if Belbur has any, add their people to the return by hand.'],
+            'Connections with water on at the end of '.($last?->format('F Y') ?? 'the year').', and the figures entered below.',
+            $value === null ? null : self::band($value, good: ['>', '90'], satisfactory: ['>=', '80']), 'Good above 90%, poor below 80%',
+            ['WASREB also counts people using kiosks, yard taps and shared connections. The app does not: add them by hand.'],
             $missing);
     }
 
@@ -290,23 +290,24 @@ final class WasrebReport
         $parts = [];
         $missing = [];
         $scores = [];
-        foreach (['CHLORINE_RESIDUAL' => ['chlorine_tests_planned', 'Residual chlorine', '0.4'], 'E_COLI' => ['bacteriological_tests_planned', 'Bacteriological (E. coli)', '0.6']] as $measure => [$figure, $name, $weight]) {
+        foreach (['CHLORINE_RESIDUAL' => ['chlorine_tests_planned', 'Chlorine', '0.4'], 'E_COLI' => ['bacteriological_tests_planned', 'E. coli', '0.6']] as $measure => [$figure, $name, $weight]) {
+            $label = $name === 'Chlorine' ? 'chlorine' : $name;
             $done = $tests->where('measure', $measure);
             $conducted = $done->count();
             $within = $done->reject(fn (PlantLogEntry $t): bool => $t->outOfRange())->count();
             $planned = isset($figures[$figure]) ? (string) $figures[$figure]->value : null;
             if ($planned === null) {
-                $missing[] = 'Enter the '.lcfirst($name).' tests planned for the year.';
+                $missing[] = 'Enter '.$label.' tests planned.';
 
                 continue;
             }
             if ($conducted === 0) {
-                $missing[] = 'No '.lcfirst($name).' tests are in the plant log for these months.';
+                $missing[] = 'No '.$label.' tests in the plant log.';
 
                 continue;
             }
             if (Decimal::compare($planned, '0') <= 0) {
-                $missing[] = 'The '.lcfirst($name).' tests planned are entered as 0.';
+                $missing[] = $name.' tests planned is entered as 0.';
 
                 continue;
             }
@@ -317,7 +318,7 @@ final class WasrebReport
             $norm = self::percent((string) $within, (string) $conducted);
             $score = Decimal::normalize(Decimal::add(Decimal::multiply('0.6', $doneCapped, 4), Decimal::multiply('0.4', $norm, 4), 4), 1);
             $scores[] = [$weight, $score];
-            $parts[] = $name.': 0.6 × '.$doneCapped.'% ('.$conducted.' of '.Decimal::quantity($planned, 2).' planned tests done'.($doneCapped !== $done ? ', capped at 100%' : '').') + 0.4 × '.$norm.'% ('.$within.' of '.$conducted.' within the norm) = '.$score;
+            $parts[] = $name.': 0.6 × '.$doneCapped.'% ('.$conducted.' of '.Decimal::quantity($planned, 2).' planned tests done'.($doneCapped !== $done ? ', capped at 100%' : '').') + 0.4 × '.$norm.'% ('.$within.' of '.$conducted.' within limits) = '.$score;
         }
         $value = null;
         if ($missing === [] && count($scores) === 2) {
@@ -326,10 +327,10 @@ final class WasrebReport
         }
 
         return self::indicator('water_quality', 'Drinking water quality', 'Quality of service', $value, '%',
-            '0.4 × residual chlorine score + 0.6 × bacteriological score, each = 0.6 × (tests done ÷ tests planned × 100) + 0.4 × (tests within the norm ÷ tests done × 100)'.($parts !== [] ? '. '.implode('; ', $parts) : ''),
-            'Tests logged on Water network → Plant log (free chlorine residual within '.PlantLogEntry::MEASURES['CHLORINE_RESIDUAL']['min'].'–'.PlantLogEntry::MEASURES['CHLORINE_RESIDUAL']['max'].' mg/L, E. coli 0 per 100 mL); tests planned entered for the year.',
-            $value === null ? null : self::band($value, good: ['>', '95'], satisfactory: ['>=', '90']), 'Good above 95%; satisfactory 90–95%; poor below 90%',
-            ['Planned tests are for the whole year; while the year is incomplete, tests done ÷ tests planned stays low.'],
+            '0.4 × chlorine score + 0.6 × E. coli score. Each score = 0.6 × share of planned tests done + 0.4 × share within limits'.($parts !== [] ? '. '.implode('; ', $parts) : ''),
+            'Plant log (limits: chlorine '.PlantLogEntry::MEASURES['CHLORINE_RESIDUAL']['min'].'–'.PlantLogEntry::MEASURES['CHLORINE_RESIDUAL']['max'].' mg/L, E. coli 0), and the tests planned entered below.',
+            $value === null ? null : self::band($value, good: ['>', '95'], satisfactory: ['>=', '90']), 'Good above 95%, poor below 90%',
+            ['Planned tests are for the whole year, so this stays low until the year ends.'],
             $missing);
     }
 
@@ -343,8 +344,8 @@ final class WasrebReport
     private function hoursOfSupply(array $connections, ?CarbonImmutable $first, ?CarbonImmutable $last): array
     {
         if ($first === null || $last === null || $connections['active'] === 0) {
-            return self::indicator('hours', 'Hours of supply', 'Quality of service', null, 'hours a day', 'Σ (hours of supply a day in each zone × active connections in it) ÷ Σ active connections',
-                'Interruptions recorded on Water network → Interruptions.', null, self::HOURS_BANDS, [], ['No month of the year is in the app yet.']);
+            return self::indicator('hours', 'Hours of supply', 'Quality of service', null, 'hours a day', 'Average hours a day with water, counting each zone by its active connections',
+                'Water network → Interruptions.', null, self::HOURS_BANDS, [], ['No complete month yet.']);
         }
         $tz = BusinessDate::timezone();
         $start = CarbonImmutable::parse($first->toDateString(), $tz);
@@ -376,17 +377,17 @@ final class WasrebReport
         $lostText = collect($lostTotal)->filter(fn (float $h): bool => $h > 0)->map(fn (float $h, string $zone): string => $zone.' '.number_format($h, 1).' h')->implode(', ');
 
         return self::indicator('hours', 'Hours of supply', 'Quality of service', $value, 'hours a day',
-            'Σ (hours of supply a day in each zone × active connections in it) ÷ Σ active connections, where a zone\'s hours a day = 24 × (1 − hours without water ÷ '.number_format($hoursInPeriod, 0).' hours in the period). '
-                .($lostText === '' ? 'No interruption recorded in the period, so every zone had 24 hours a day.' : 'Hours without water: '.$lostText.'. Result: '.$value.' hours a day.'),
-            'Interruptions recorded on Water network → Interruptions ('.$interruptions->count().' in the period); active connections by zone at the end of '.$last->format('F Y').'.',
+            'Average hours a day with water, counting each zone by its active connections. A zone\'s hours = 24 × (1 − hours without water ÷ '.number_format($hoursInPeriod, 0).' hours in these months). '
+                .($lostText === '' ? 'No interruptions recorded, so 24 hours a day.' : 'Hours without water: '.$lostText.'. Result: '.$value.' hours a day.'),
+            'Water network → Interruptions ('.$interruptions->count().' in these months), and active connections at the end of '.$last->format('F Y').'.',
             self::band($value, good: ['>=', '17'], satisfactory: ['>=', '12']), self::HOURS_BANDS,
-            [...($interruptions->isEmpty() && ServiceInterruption::query()->doesntExist() ? ['No interruption has ever been recorded in the app: check that they are recorded (Water network → Interruptions) before reporting 24 hours a day.'] : []),
-                'Only interruptions recorded in the app count: any time without water that was not recorded there counts as supplied. Rationing that is not recorded as an interruption is not seen.',
-                'Bands for a provider serving under 100,000 people. WASREB prints satisfactory as 12–16 and good as 17–24; a value between 16 and 17 is shown as satisfactory.'],
+            [...($interruptions->isEmpty() && ServiceInterruption::query()->doesntExist() ? ['No interruption has ever been recorded. Check this before reporting 24 hours a day.'] : []),
+                'Water cuts and rationing that nobody recorded are counted as hours with water.',
+                'Limits are for a provider serving under 100,000 people. Between 16 and 17 hours, where WASREB gives no band, shows as satisfactory.'],
             []);
     }
 
-    private const HOURS_BANDS = 'For under 100,000 people: good 17–24 hours a day; satisfactory 12–16; poor below 12';
+    private const HOURS_BANDS = 'Good 17 or more, poor below 12';
 
     /**
      * @param  list<MonthRow>  $months
@@ -400,20 +401,19 @@ final class WasrebReport
         $staffCategories = array_values(array_filter($categories, fn (array $c): bool => $c['class'] === 'STAFF'));
         $missing = [];
         if ($months === []) {
-            $missing[] = 'No month of the year is in the app yet.';
+            $missing[] = 'No complete month yet.';
         } elseif ($staffCategories === []) {
-            $missing[] = 'Mark which expense categories are staff costs (below).';
+            $missing[] = 'Mark which expenses are staff costs.';
         } elseif (Decimal::compare($om, '0') <= 0) {
-            $missing[] = 'No expenses are recorded for these months.';
+            $missing[] = 'No expenses recorded.';
         }
         $value = $missing === [] ? self::percent($staff, $om) : null;
 
-        return self::indicator('personnel', 'Personnel expenditure as a share of O&M costs', 'Economic efficiency', $value, '%',
-            'Staff costs ÷ O&M costs × 100'.($value !== null ? ': KES '.Decimal::format($staff).' ÷ KES '.Decimal::format($om).' × 100 = '.$value.'%' : ''),
-            'Expenses recorded on Money flow → Expenses, not cancelled'.($staffCategories !== [] ? '; staff costs are the categories '.implode(', ', array_column($staffCategories, 'name')) : '').'.',
-            $value === null ? null : self::band($value, good: ['<', '40'], satisfactory: ['<=', '45']), 'Small provider: good below 40%; satisfactory 40–45%; poor above 45%',
-            ['WASREB counts salaries, wages, allowances, gratuity, the employer\'s statutory and pension contributions, leave, bonuses, training and other staff costs. Expenses not recorded in the app are not counted.',
-                'IMPACT 18 also gives 45% as the sector benchmark for small providers (Table 3.11), the top of the satisfactory band.'],
+        return self::indicator('personnel', 'Personnel expenditure (share of O&M costs)', 'Economic efficiency', $value, '%',
+            'Staff costs ÷ running costs (O&M)'.($value !== null ? ': KES '.Decimal::format($staff).' ÷ KES '.Decimal::format($om).' × 100 = '.$value.'%' : ''),
+            'Money flow → Expenses'.($staffCategories !== [] ? '. Staff costs: '.implode(', ', array_column($staffCategories, 'name')) : '').'.',
+            $value === null ? null : self::band($value, good: ['<', '40'], satisfactory: ['<=', '45']), 'Good below 40%, poor above 45%',
+            ['Staff costs include pay, allowances, pensions, statutory contributions, leave, bonuses, gratuity and training. Only expenses recorded in the app are counted.'],
             $missing);
     }
 
@@ -427,19 +427,19 @@ final class WasrebReport
         $om = self::sum($months, 'om');
         $missing = [];
         if ($months === []) {
-            $missing[] = 'No month of the year is in the app yet.';
+            $missing[] = 'No complete month yet.';
         } elseif (Decimal::compare($om, '0') <= 0) {
-            $missing[] = 'No expenses are recorded for these months.';
+            $missing[] = 'No expenses recorded.';
         }
         $value = $missing === [] ? self::percent($billed, $om) : null;
         $notOm = self::sum($months, 'notOm');
 
-        return self::indicator('om_coverage', 'Operation and maintenance (O&M) cost coverage', 'Economic efficiency', $value, '%',
-            'Billed ÷ O&M costs × 100'.($value !== null ? ': KES '.Decimal::format($billed).' ÷ KES '.Decimal::format($om).' × 100 = '.$value.'%' : ''),
-            'Billed: water bills for these months (as on Water statistics), plus fees and adjustments charged in them (as on Financial reports); O&M costs are the expenses on Money flow → Expenses, not cancelled, without the categories marked not O&M'
+        return self::indicator('om_coverage', 'O&M cost coverage', 'Economic efficiency', $value, '%',
+            'Billed ÷ running costs (O&M)'.($value !== null ? ': KES '.Decimal::format($billed).' ÷ KES '.Decimal::format($om).' × 100 = '.$value.'%' : ''),
+            'Water bills, fees and adjustments for these months, and Money flow → Expenses without those marked not O&M'
                 .(Decimal::compare($notOm, '0') > 0 ? ' (KES '.Decimal::format($notOm).' left out)' : '').'.',
-            $value === null ? null : self::band($value, good: ['>=', '150'], satisfactory: ['>=', '100']), 'Good 150% or more; satisfactory 100–149%; poor below 100%',
-            ['WASREB counts billing, not money collected, and leaves depreciation and provisions out of O&M costs. Expenses not recorded in the app (for example a board\'s costs or regulatory levies paid elsewhere) are not counted, which makes coverage look better than it is.'],
+            $value === null ? null : self::band($value, good: ['>=', '150'], satisfactory: ['>=', '100']), 'Good 150% or more, poor below 100%',
+            ['Uses money billed, not money collected. Expenses missing from the app make this look better than it is.'],
             $missing);
     }
 
@@ -453,20 +453,20 @@ final class WasrebReport
         $collected = self::sum($months, 'collected');
         $missing = [];
         if ($months === []) {
-            $missing[] = 'No month of the year is in the app yet.';
+            $missing[] = 'No complete month yet.';
         } elseif (Decimal::compare($billed, '0') <= 0) {
-            $missing[] = 'Nothing was billed in these months.';
+            $missing[] = 'Nothing billed.';
         }
         $value = $missing === [] ? self::percent($collected, $billed) : null;
-        $notes = ['Billed is the water bills for these months (whenever they were issued) plus fees and adjustments charged in them; collected is payments received in these months, less payments reversed (Financial reports).'];
+        $notes = ['Billed is water bills, fees and adjustments for these months. Collected is payments received in them, less reversed ones.'];
         if ($value !== null && Decimal::compare($value, '100', 1) > 0) {
-            $notes[] = 'Above 100%: money collected includes payments of debts from before go-live (opening balances), which were never billed in the app.';
+            $notes[] = 'Above 100% because some payments were for debts from before the app.';
         }
 
         return self::indicator('collection', 'Revenue collection efficiency', 'Economic efficiency', $value, '%',
-            'Collected ÷ billed × 100'.($value !== null ? ': KES '.Decimal::format($collected).' ÷ KES '.Decimal::format($billed).' × 100 = '.$value.'%' : ''),
-            'Water statistics (bills by the month they are for) and Financial reports → Billing and collections (fees, adjustments, money collected).',
-            $value === null ? null : self::band($value, good: ['>', '95'], satisfactory: ['>=', '85']), 'Good above 95%; satisfactory 85–95%; poor below 85%',
+            'Collected ÷ billed'.($value !== null ? ': KES '.Decimal::format($collected).' ÷ KES '.Decimal::format($billed).' × 100 = '.$value.'%' : ''),
+            'Water statistics and Financial reports.',
+            $value === null ? null : self::band($value, good: ['>', '95'], satisfactory: ['>=', '85']), 'Good above 95%, poor below 85%',
             $notes, $missing);
     }
 
@@ -482,27 +482,27 @@ final class WasrebReport
         $billed = self::sum($counted, 'billedM3', 4);
         $missing = [];
         if ($counted === [] || Decimal::compare($extracted, '0', 4) <= 0) {
-            $missing[] = 'No month of the year has a water balance: the source meters must be read each month (Water network → Source meters), and the month billed.';
+            $missing[] = 'No month has both source meter readings and bills.';
         }
         $value = $missing === [] ? self::percent(Decimal::subtract($extracted, $billed, 4), $extracted) : null;
         $notes = [];
         if ($value !== null) {
             $losses = self::percent(Decimal::subtract(Decimal::subtract($extracted, $domestic, 4), $billed, 4), $extracted);
-            $notes[] = 'Without the homestead\'s unbilled use, water lost is '.$losses.'% (the Water statistics page\'s figure). WASREB is not consistent here: IMPACT 18\'s text defines NRW as water produced but not billed (used here), while its annex formula counts only losses. Both are shown so the return can follow WASREB\'s current guidance.';
+            $notes[] = 'Leaving out the homestead\'s unbilled use, water lost is '.$losses.'%, as on Water statistics. WASREB\'s report describes this indicator both ways: ask which one they want.';
         }
         if ($value !== null && Decimal::compare($value, '0', 1) < 0) {
-            $notes[] = 'More water was billed than produced: check the borehole meter readings on Water statistics before using this figure.';
+            $notes[] = 'More water was billed than produced. Check the borehole readings before using this.';
         }
         if ($counted !== [] && count($counted) < $count) {
             $skipped = array_values(array_filter($months, fn (array $m): bool => ! $m['waterCounted']));
-            $notes[] = 'Counted '.count($counted).' of '.$count.' months: '.implode(', ', array_map(fn (array $m): string => $m['month']->format('F Y'), $skipped)).' had no water balance (source meters not read for that month alone, or no bills).';
+            $notes[] = 'Counted '.count($counted).' of '.$count.' months: '.implode(', ', array_map(fn (array $m): string => $m['month']->format('F Y'), $skipped)).' had no source meter readings of its own, or no bills.';
         }
 
         return self::indicator('nrw', 'Non-revenue water', 'Operational sustainability', $value, '%',
-            '(Water produced − water billed) ÷ water produced × 100'.($value !== null ? ': ('.Decimal::quantity($extracted, 2).' − '.Decimal::quantity($billed, 2).') m³ ÷ '.Decimal::quantity($extracted, 2).' m³ × 100 = '.$value.'%' : ''),
-            'Water statistics (the water balance): borehole meter readings for water produced; customers\' bills, by the month the water was used, for water billed; the homestead meter for its unbilled use ('.Decimal::quantity($domestic, 2).' m³).',
+            '(Water produced − water billed) ÷ water produced'.($value !== null ? ': ('.Decimal::quantity($extracted, 2).' − '.Decimal::quantity($billed, 2).') m³ ÷ '.Decimal::quantity($extracted, 2).' m³ × 100 = '.$value.'%' : ''),
+            'Water statistics: borehole readings and customers\' bills. The homestead used '.Decimal::quantity($domestic, 2).' m³.',
             // Below zero is more water billed than produced: wrong readings, not a good year.
-            $value === null || Decimal::compare($value, '0', 1) < 0 ? null : self::band($value, good: ['<', '20'], satisfactory: ['<=', '25']), 'Good below 20%; satisfactory 20–25%; poor above 25%',
+            $value === null || Decimal::compare($value, '0', 1) < 0 ? null : self::band($value, good: ['<', '20'], satisfactory: ['<=', '25']), 'Good below 20%, poor above 25%',
             $notes, $missing);
     }
 
@@ -516,18 +516,18 @@ final class WasrebReport
         $staff = isset($figures['staff']) ? (string) $figures['staff']->value : null;
         $missing = [];
         if ($staff === null) {
-            $missing[] = 'Enter the number of staff.';
+            $missing[] = 'Enter number of staff.';
         }
         if ($last === null || $connections['active'] === 0) {
-            $missing[] = 'No active connections in the app for the year yet.';
+            $missing[] = 'No active connections yet.';
         }
         $value = $missing === [] ? self::percent(Decimal::multiply((string) $staff, '10', 6), (string) $connections['active']) : null; // × 1,000 = × 10 × 100
 
         return self::indicator('staff', 'Staff productivity', 'Operational sustainability', $value, 'staff per 1,000 connections',
             'Staff ÷ active connections × 1,000'.($value !== null ? ': '.Decimal::quantity((string) $staff, 2).' ÷ '.number_format($connections['active']).' × 1,000 = '.$value : ''),
-            'Staff entered for the year; active connections from the app at the end of '.($last?->format('F Y') ?? 'the year').'.',
-            $value === null ? null : self::band($value, good: ['<', '7'], satisfactory: ['<=', '11']), 'Small provider serving fewer than 3 towns: good below 7; satisfactory 7–11; poor above 11',
-            ['The band assumes Belbur serves fewer than 3 towns (with 3 or more: good below 9, satisfactory 9–14). WASREB adds sewer connections; Belbur has none in the app.'],
+            'Staff entered below, and active connections at the end of '.($last?->format('F Y') ?? 'the year').'.',
+            $value === null ? null : self::band($value, good: ['<', '7'], satisfactory: ['<=', '11']), 'Good below 7, poor above 11',
+            ['Limits are for a small provider serving fewer than 3 towns. With 3 or more: good below 9, poor above 14.'],
             $missing);
     }
 
@@ -540,12 +540,12 @@ final class WasrebReport
         $value = $last !== null && $connections['active'] > 0 ? self::percent((string) $connections['metered'], (string) $connections['active']) : null;
 
         return self::indicator('metering', 'Metering ratio', 'Operational sustainability', $value, '%',
-            'Active metered connections ÷ active connections × 100'.($value !== null ? ': '.number_format($connections['metered']).' ÷ '.number_format($connections['active']).' × 100 = '.$value.'%' : ''),
-            'Connections with water on at the end of '.($last?->format('F Y') ?? 'the year').' (not disconnected), and those with a meter fitted then.',
+            'Active connections with a meter ÷ active connections'.($value !== null ? ': '.number_format($connections['metered']).' ÷ '.number_format($connections['active']).' × 100 = '.$value.'%' : ''),
+            'Connections with water on at the end of '.($last?->format('F Y') ?? 'the year').'.',
             $value === null ? null : ($connections['metered'] === $connections['active'] ? self::GOOD : self::band($value, good: ['>=', '100'], satisfactory: ['>=', '95'])),
-            'Good 100%; satisfactory 95–99%; poor below 95%',
-            ['A connection shown as disconnected with no disconnection recorded (brought in that way at go-live) counts as not active.'],
-            $value === null ? ['No active connections in the app for the year yet.'] : []);
+            'Good 100%, poor below 95%',
+            ['Connections already disconnected when the app started count as not active.'],
+            $value === null ? ['No active connections yet.'] : []);
     }
 
     /**
@@ -558,8 +558,8 @@ final class WasrebReport
     {
         $types = implode(', ', array_map(fn (string $t): string => strtolower(WorkOrder::TYPES[$t]), self::COMPLAINT_TYPES));
         if ($first === null || $last === null) {
-            return self::indicator('complaints', 'Complaints resolved', 'Reported, not ranked', null, '%', 'Complaints resolved ÷ complaints received × 100',
-                'Jobs on Jobs.', null, 'No WASREB band: not a ranked indicator', [], ['No month of the year is in the app yet.']);
+            return self::indicator('complaints', 'Complaints resolved', 'Reported, not ranked', null, '%', 'Resolved ÷ received',
+                'Jobs.', null, 'Not ranked by WASREB', [], ['No complete month yet.']);
         }
         $tz = BusinessDate::timezone();
         // created_at holds UTC without a zone: the months are Nairobi months.
@@ -573,16 +573,16 @@ final class WasrebReport
         $received = (int) ($row->received ?? 0);
         $resolved = (int) ($row->resolved ?? 0);
         $value = $received > 0 ? self::percent((string) $resolved, (string) $received) : null;
-        $notes = ['A complaint is a job recorded by staff against a customer of these kinds: '.$types.'. Jobs the app raises itself are not complaints.'];
+        $notes = ['Counts jobs staff recorded for a customer: '.$types.'.'];
         if ($received > 0) {
             $notes[] = number_format($received).' received, '.number_format($resolved).' resolved, '.number_format((int) $row->cancelled).' cancelled, '.number_format($received - $resolved - (int) $row->cancelled).' still open'
-                .($row->days !== null ? '; resolved on average '.number_format((float) $row->days, 1).' days after they were recorded.' : '.');
+                .($row->days !== null ? '. Average time to resolve: '.number_format((float) $row->days, 1).' days.' : '.');
         }
 
         return self::indicator('complaints', 'Complaints resolved', 'Reported, not ranked', $value, '%',
-            'Complaints resolved ÷ complaints received × 100'.($value !== null ? ': '.$resolved.' ÷ '.$received.' × 100 = '.$value.'%' : ''),
-            'Jobs recorded on Jobs in these months.', null, 'No WASREB band: complaint handling is scored in WASREB\'s governance assessment, not as a ranked indicator',
-            $notes, $received === 0 ? ['No complaints recorded as jobs in these months.'] : []);
+            'Resolved ÷ received'.($value !== null ? ': '.$resolved.' ÷ '.$received.' × 100 = '.$value.'%' : ''),
+            'Jobs recorded in these months.', null, 'Not ranked by WASREB',
+            $notes, $received === 0 ? ['No complaints recorded.'] : []);
     }
 
     /**
