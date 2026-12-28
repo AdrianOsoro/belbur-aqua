@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Runs deploy/deploy.sh and deploy/backup/belbur-backup.sh for real in a temporary folder, with stand-ins for
 # everything outside it (PHP, Composer, npm, GitHub, Supervisor, PostgreSQL, S3). Needs bash, git and jq.
+# The checks are written in single quotes on purpose: ok() evaluates them, so the variables only they use look unused.
+# shellcheck disable=SC2016,SC2034
+
 set -Eeuo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
