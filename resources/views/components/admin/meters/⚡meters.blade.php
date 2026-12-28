@@ -2,6 +2,7 @@
 
 use App\Models\Meter;
 use App\Queries\MeterHealth;
+use App\Queries\SheetHistory;
 use App\Services\MeterStockService;
 use App\Services\WorkOrderService;
 use Flux\Flux;
@@ -28,6 +29,10 @@ new #[Title('Meters')] class extends Component
     #[Url]
     public string $sort = 'number';
 
+    /** Only meters on active connections not read for three months. */
+    #[Url]
+    public bool $unread = false;
+
     public string $newMeters = '';
 
     public string $newNotes = '';
@@ -45,7 +50,7 @@ new #[Title('Meters')] class extends Component
 
     public function updated(string $property): void
     {
-        if (in_array($property, ['status', 'search', 'sort'], true)) {
+        if (in_array($property, ['status', 'search', 'sort', 'unread'], true)) {
             $this->resetPage();
         }
     }
@@ -57,7 +62,7 @@ new #[Title('Meters')] class extends Component
         Flux::modal('add-meters')->close();
         if ($result['added'] !== []) {
             // Straight to the meters just added, whatever the list was showing.
-            $this->reset('search', 'sort');
+            $this->reset('search', 'sort', 'unread');
             $this->status = 'AVAILABLE';
             $this->resetPage();
         }
@@ -118,6 +123,17 @@ new #[Title('Meters')] class extends Component
         }, type: $job->wasRecentlyCreated || ! $job->isOpen() ? 'success' : 'info');
     }
 
+    /** Meters on active connections for over three months with no reading in that time, an estimate aside: in the app or the Sheet. */
+    private function notRead(): \Illuminate\Database\Query\Builder
+    {
+        $since = BusinessDate::today()->subMonths(3)->toDateString();
+
+        return DB::table('meter_installations as i')->whereNull('i.removed_at')
+            ->join('connections as c', 'c.id', '=', 'i.connection_id')->where('c.status', 'ACTIVE')->where('i.installed_at', '<', $since)
+            ->whereNotIn('i.id', DB::table('meter_readings')->where('is_estimated', false)->where('reading_date', '>=', $since)->select('meter_installation_id'))
+            ->whereNotIn('i.id', SheetHistory::readings()->where('h.billed_on', '>=', $since)->select('i.id'));
+    }
+
     /** @return array<string, mixed> */
     public function with(): array
     {
@@ -125,9 +141,12 @@ new #[Title('Meters')] class extends Component
             ->join('connections as c', 'c.id', '=', 'i.connection_id')->join('customers as cu', 'cu.id', '=', 'c.customer_id')
             ->select('i.meter_id', 'i.id as installation_id', 'i.installed_at', 'c.connection_number', 'c.zone', 'c.status as connection_status', 'cu.id as customer_id', 'cu.name as customer_name', 'cu.customer_number')
             ->selectRaw(MeterHealth::SINCE.' AS since');
-        $lastReading = DB::table('meter_readings as r')->join('meter_installations as ri', 'ri.id', '=', 'r.meter_installation_id')
-            ->selectRaw('DISTINCT ON (ri.meter_id) ri.meter_id, r.reading_value, r.reading_date, r.is_estimated')
-            ->orderBy('ri.meter_id')->orderByDesc('r.reading_date')->orderByDesc('r.id');
+        $readings = DB::table('meter_readings as r')->join('meter_installations as ri', 'ri.id', '=', 'r.meter_installation_id')
+            ->selectRaw('ri.meter_id, r.reading_value, r.reading_date, r.is_estimated, NULL::date AS sheet_month, r.id')
+            ->unionAll(SheetHistory::readings()->selectRaw('i.meter_id, h.current_reading, h.billed_on, false, h.billing_period, 0'));
+        // On the same day, the app's own reading.
+        $lastReading = DB::query()->fromSub($readings, 'every')->selectRaw('DISTINCT ON (meter_id) meter_id, reading_value, reading_date, is_estimated, sheet_month')
+            ->orderBy('meter_id')->orderByDesc('reading_date')->orderByDesc('id');
         $firstUse = DB::table('meter_installations')->groupBy('meter_id')->selectRaw('meter_id, MIN(installed_at) AS first_installed, COUNT(*) AS installs');
 
         $meters = DB::table('meters as m')
@@ -135,13 +154,14 @@ new #[Title('Meters')] class extends Component
             ->leftJoinSub($lastReading, 'lr', 'lr.meter_id', '=', 'm.id')
             ->leftJoinSub($firstUse, 'fu', 'fu.meter_id', '=', 'm.id')
             ->when($this->status !== '', fn ($q) => $q->where('m.status', $this->status))
+            ->when($this->unread, fn ($q) => $q->whereIn('cur.installation_id', $this->notRead()->select('i.id')))
             ->when(trim($this->search) !== '', function ($q) {
                 $like = '%'.addcslashes(trim($this->search), '%_\\').'%';
                 $q->where(fn ($q) => $q->where('m.meter_number', 'ilike', $like)->orWhere('m.meter_number', 'ilike', '%'.addcslashes(\App\Models\Meter::clean($this->search), '%_\\').'%')->orWhere('cur.customer_name', 'ilike', $like)
                     ->orWhere('cur.customer_number', 'ilike', $like)->orWhere('cur.connection_number', 'ilike', $like)->orWhere('cur.zone', 'ilike', $like));
             })
             ->select('m.id', 'm.meter_number', 'm.status', 'm.notes', 'cur.installation_id', 'cur.connection_number', 'cur.zone', 'cur.connection_status', 'cur.customer_id', 'cur.customer_name',
-                'lr.reading_value', 'lr.reading_date', 'lr.is_estimated', 'fu.installs')
+                'lr.reading_value', 'lr.reading_date', 'lr.is_estimated', 'lr.sheet_month', 'fu.installs')
             ->selectRaw('COALESCE(cur.since, fu.first_installed) AS in_use_since')
             ->when($this->sort === 'oldest', fn ($q) => $q->orderByRaw('COALESCE(cur.since, fu.first_installed) NULLS LAST'), fn ($q) => $q->orderBy($this->sort === 'zone' ? 'cur.zone' : 'm.meter_number'))
             ->orderBy('m.meter_number');
@@ -150,11 +170,7 @@ new #[Title('Meters')] class extends Component
         return [
             'meters' => $meters,
             'counts' => DB::table('meters')->groupBy('status')->selectRaw('status, COUNT(*) AS n')->pluck('n', 'status')->map(fn ($n) => (int) $n)->all(),
-            'notRead' => DB::table('meter_installations as i')->whereNull('i.removed_at')
-                ->join('connections as c', 'c.id', '=', 'i.connection_id')->where('c.status', 'ACTIVE')
-                ->where('i.installed_at', '<', BusinessDate::today()->subMonths(3)->toDateString())
-                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('meter_readings as r')->whereColumn('r.meter_installation_id', 'i.id')
-                    ->where('r.is_estimated', false)->where('r.reading_date', '>=', BusinessDate::today()->subMonths(3)->toDateString()))->count(),
+            'notRead' => $this->notRead()->count(),
             'today' => BusinessDate::today(),
         ];
     }
@@ -175,8 +191,13 @@ new #[Title('Meters')] class extends Component
                 :tone="in_array($value, ['FAULTY', 'LOST'], true) && ($counts[$value] ?? 0) > 0 ? 'danger' : null">{{ number_format($counts[$value] ?? 0) }}</x-ui.stat>
         @endforeach
     </div>
-    @if ($notRead > 0)
-        <x-ui.notice variant="warning">{{ number_format($notRead) }} installed {{ Str::plural('meter', $notRead) }} on active connections {{ $notRead === 1 ? 'has' : 'have' }} had no actual reading in three months.</x-ui.notice>
+    @if ($notRead > 0 || $unread)
+        <x-ui.notice :variant="$notRead > 0 ? 'warning' : 'info'">
+            {{ $notRead === 0 ? 'Every meter has been read in the last 3 months.' : number_format($notRead).' '.Str::plural('meter', $notRead).' '.($notRead === 1 ? 'has' : 'have').' not been read for 3 months.' }}
+            <x-slot:actions>
+                <flux:button size="sm" wire:click="$set('unread', {{ $unread ? 'false' : 'true' }})">{{ $unread ? 'Show all meters' : 'Show them' }}</flux:button>
+            </x-slot:actions>
+        </x-ui.notice>
     @endif
 
     <div class="flex flex-wrap items-end gap-3">
@@ -227,7 +248,7 @@ new #[Title('Meters')] class extends Component
                         <td data-label="Last reading">
                             @if ($meter->reading_date)
                                 {{ \App\Support\Decimal::quantity((string) $meter->reading_value) }} m³
-                                <span class="block text-xs text-zinc-500">{{ \Carbon\CarbonImmutable::parse($meter->reading_date)->format('j M Y') }}@if ($meter->is_estimated) · estimated @endif</span>
+                                <span class="block text-xs text-zinc-500">{{ $meter->sheet_month ? \Carbon\CarbonImmutable::parse($meter->sheet_month)->format('M Y').' · Google Sheet' : \Carbon\CarbonImmutable::parse($meter->reading_date)->format('j M Y') }}@if ($meter->is_estimated) · estimated @endif</span>
                             @else — @endif
                         </td>
                         <td class="ba-table-actions whitespace-nowrap text-right">
