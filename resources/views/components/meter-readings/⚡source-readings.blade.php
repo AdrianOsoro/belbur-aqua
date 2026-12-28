@@ -411,7 +411,7 @@ new class extends Component
                 </flux:dropdown>
             @endif
         </div>
-        <p class="px-5 text-xs text-zinc-500">The water used, then the number on the meter. Blue: whole m³. Red: decimals.</p>
+        <p class="px-5 text-xs text-zinc-500">Water measured each month, with the meter reading under it.</p>
         {{-- Phones and tablets: one block per month (the meter columns scrolled sideways). Plain Tailwind: the meter agent's layout has no admin.css. --}}
         <ul class="mt-3 divide-y divide-zinc-100 border-t border-zinc-100 xl:hidden">
             @foreach ($months as $m)
@@ -425,8 +425,7 @@ new class extends Component
                                 <dd class="text-right">
                                     @if ($cell)
                                         <span class="block font-medium tabular-nums text-zinc-900">{{ $cell['volume'] !== null ? Decimal::quantity($cell['volume']).' m³' : 'Starting point' }}</span>
-                                        <span class="my-1 block"><x-ui.meter-register size="sm" decimals="1" :value="$cell['reading']->reading_value" /></span>
-                                        @if ($cell['reading']->corrected_at)<span class="block text-xs text-zinc-500">Corrected</span>@endif
+                                        <span class="block text-xs tabular-nums text-zinc-500">Reading {{ Decimal::quantity((string) $cell['reading']->reading_value) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
                                         @if ($cell['reading']->photo_path)
                                             <a href="{{ route('readings.source.photo', $cell['reading']) }}" target="_blank" rel="noopener" class="ba-tap-button text-xs font-medium text-accent underline">Photo</a>
                                         @endif
@@ -463,8 +462,7 @@ new class extends Component
                                 <td class="text-right align-top">
                                     @if ($cell)
                                         <span class="block whitespace-nowrap font-medium tabular-nums text-zinc-900">{{ $cell['volume'] !== null ? Decimal::quantity($cell['volume']).' m³' : 'Starting point' }}</span>
-                                        <span class="my-1 block whitespace-nowrap"><x-ui.meter-register size="sm" decimals="1" :value="$cell['reading']->reading_value" /></span>
-                                        @if ($cell['reading']->corrected_at)<span class="block text-xs text-zinc-500">Corrected</span>@endif
+                                        <span class="block whitespace-nowrap text-xs tabular-nums text-zinc-500">Reading {{ Decimal::quantity((string) $cell['reading']->reading_value) }}@if ($cell['reading']->corrected_at) · corrected @endif</span>
                                         @if ($cell['reading']->photo_path)
                                             <a href="{{ route('readings.source.photo', $cell['reading']) }}" target="_blank" rel="noopener" class="ba-tap-button text-xs font-medium text-accent underline">Photo</a>
                                         @endif
