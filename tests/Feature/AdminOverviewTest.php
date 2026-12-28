@@ -13,7 +13,7 @@ use App\Models\TariffSchedule;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Queries\CustomerSnapshot;
-use App\Queries\DoneToday;
+use App\Queries\RecentlyDone;
 use App\Queries\TodayChecklist;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
@@ -55,13 +55,14 @@ it('shows this month\'s progress and the work still to do', function () {
     app(PaymentService::class)->recordAndAllocate($read->connection->customer, null, '250.00', 'CASH', now(), $this->admin);
 
     $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()
-        ->assertSeeInOrder(['Overview', 'Wednesday 11 November', 'Needs you today', 'Done for you', 'How much of each bill is paid', 'This month so far'])
+        ->assertSeeInOrder(['Overview', 'Wednesday 11 November', 'Needs you today', 'Done for you', 'Collections', 'How much of each bill is paid', 'Customers overdue', 'Meters read'])
         ->assertSeeInOrder(['1', 'Customer over 30 days late', 'Review'])
         // What was saved today, whoever did it.
-        ->assertSeeInOrder(['Done for you', '1 cash or bank payment recorded', 'How much of each bill is paid'])->assertSee('2 meters read')
+        ->assertSeeInOrder(['Done for you', '1 cash or bank payment recorded', 'Today', 'Collections'])->assertSee('2 meters read')
         // November's bills (1,100): the 250 went to them, and they are not due yet.
         ->assertSee('September 0%, November 23% so far')
-        ->assertSeeInOrder(['Money received', 'KES 250', 'Still owed', 'KES 1,450', 'Meters to read', '2', 'Disconnected', '0']);
+        ->assertSeeInOrder(['23%', 'of Nov paid', 'Money received', 'KES 250', 'Still owed', 'KES 1,450'])
+        ->assertSeeInOrder(['Customers overdue', '1', 'customer', '0 disconnected', '0 under 30 days', '1 for 30 days or more', 'Meters read', 'November', '1', 'of 3', '33%', '2 still to read']);
 });
 
 it('gives meter agents the walk list of meters still to read and the usual water use for a meter', function () {
@@ -163,33 +164,40 @@ it('says so when nothing is waiting', function () {
     config(['billing.business.phone' => '0712000000', 'billing.mpesa.paybill' => '123456']);
     expect(array_column(app(TodayChecklist::class)->forOverview(), 'key'))->toBe([]);
 
-    $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()->assertSee('Nothing needs you today.')->assertSee('Nothing yet today.')->assertSee('No bills yet.');
+    $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()->assertSee('Nothing needs you today.')->assertSee('Nothing in the last week.')->assertSee('No bills yet.')->assertSee('No water bills are overdue.')->assertSee('No meters to read yet.');
 });
 
-it('lists the latest four things finished today, and nothing from yesterday or taken back', function () {
+it('lists what was finished lately by its Nairobi day, latest first, without what was taken back', function () {
     $installation = ($this->install)('1', 'Paying Customer');
     $customer = $installation->connection->customer;
     $pay = fn (string $method, string $at) => app(PaymentService::class)->recordAndAllocate($customer, null, '100.00', $method, Carbon::parse($at, 'Africa/Nairobi'), $this->admin, $method === 'MPESA' ? 'SYN'.strtoupper(Str::random(7)) : null);
     $this->travelTo(Carbon::parse('2026-11-10 23:30', 'Africa/Nairobi'));
     $pay('CASH', '2026-11-10 23:30');
-    expect(array_column(app(DoneToday::class)->latest(), 'text'))->toBe(['1 cash or bank payment recorded']);
+    expect(array_column(app(RecentlyDone::class)->latest(), 'text'))->toBe(['1 cash or bank payment recorded']);
 
     // Half past midnight in Nairobi is still yesterday in UTC.
     $this->travelTo(Carbon::parse('2026-11-11 00:30', 'Africa/Nairobi'));
-    expect(app(DoneToday::class)->latest())->toBe([]);
+    expect(app(RecentlyDone::class)->latest()[0]['when'])->toBe('Yesterday');
     $pay('MPESA', '2026-11-11 00:30');
     $pay('MPESA', '2026-11-11 00:30');
     $this->travelTo(Carbon::parse('2026-11-11 01:00', 'Africa/Nairobi'));
     BackupReport::query()->create(['kind' => BackupReport::BACKUP, 'status' => BackupReport::OK, 'source' => 'test', 'started_at' => now(), 'finished_at' => now()]);
     $this->travelTo(Carbon::parse('2026-11-11 08:00', 'Africa/Nairobi'));
     WorkOrder::query()->create(['type' => 'LEAK', 'status' => 'DONE', 'priority' => 'NORMAL', 'title' => 'Leak', 'source' => 'staff', 'created_by' => $this->admin->id, 'completed_at' => now()]);
-    expect(array_column(app(DoneToday::class)->latest(), 'text'))->toBe(['1 job finished', 'Records backed up', '2 M-Pesa payments recorded']);
+    expect(array_column(app(RecentlyDone::class)->latest(), 'text'))->toBe(['1 job finished', 'Records backed up', '2 M-Pesa payments recorded'])
+        ->and(array_column(app(RecentlyDone::class)->latest(5), 'when'))->toBe(['Today', 'Today', 'Today', 'Yesterday']);
 
     $this->travelTo(Carbon::parse('2026-11-11 09:00', 'Africa/Nairobi'));
     app(ReadingService::class)->record($installation, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-11'), '20', $this->admin);
     Payment::query()->where('method', 'MPESA')->update(['reversed_at' => now(), 'reversed_by' => $this->admin->id, 'reversal_reason' => 'Entered twice']);
-    expect(array_column(app(DoneToday::class)->latest(), 'text'))->toBe(['1 meter read', '1 job finished', 'Records backed up'])
-        ->and(app(DoneToday::class)->latest(2))->toHaveCount(2);
+    expect(array_column(app(RecentlyDone::class)->latest(), 'text'))->toBe(['1 meter read', '1 job finished', 'Records backed up'])
+        ->and(app(RecentlyDone::class)->latest(2))->toHaveCount(2);
+
+    // A week later only the last seven days are left.
+    $this->travelTo(Carbon::parse('2026-11-17 09:00', 'Africa/Nairobi'));
+    expect(app(RecentlyDone::class)->latest()[0])->toMatchArray(['text' => '1 meter read', 'when' => 'Wednesday']);
+    $this->travelTo(Carbon::parse('2026-11-18 09:00', 'Africa/Nairobi'));
+    expect(app(RecentlyDone::class)->latest())->toBe([]);
 });
 
 it('lists unusual bills while their texts wait, and not once they are sent', function () {
@@ -203,7 +211,7 @@ it('lists unusual bills while their texts wait, and not once they are sent', fun
     config(['billing.bill_review_binary' => '/bin/true']);
     $unusual = fn () => collect(app(TodayChecklist::class)->forOverview())->firstWhere('key', 'unusual-bills');
 
-    expect(array_column(app(DoneToday::class)->latest(), 'text'))->toContain('1 bill checked');
+    expect(array_column(app(RecentlyDone::class)->latest(), 'text'))->toContain('1 bill checked');
     expect($unusual())->toMatchArray(['count' => 1, 'short' => 'Bill that looks unusual', 'verb' => 'Check'])->and($unusual()['url'])->toContain('month=2026-11');
     $text->update(['status' => SmsMessage::SENT]);
     expect($unusual())->toBeNull();

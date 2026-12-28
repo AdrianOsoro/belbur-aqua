@@ -17,9 +17,9 @@
     <div class="flex items-end gap-2" aria-hidden="true">
         @foreach ($months as $i => $m)
             <div class="group relative flex min-w-0 flex-1 flex-col items-center">
-                <div class="flex h-40 w-full flex-col items-center justify-end">
+                <div class="flex h-36 w-full flex-col items-center justify-end">
                     <span class="mb-1.5 text-center text-sm leading-tight font-semibold text-ink">{{ $share($m) }}</span>
-                    <span class="flex w-full max-w-12 flex-col justify-end overflow-hidden rounded-t-md bg-accent-line" style="height: {{ round((float) $m['billed'] / $max * 75, 2) }}%">
+                    <span class="flex w-full max-w-12 @5xl:max-w-16 flex-col justify-end overflow-hidden rounded-t-md bg-accent-line" style="height: {{ round((float) $m['billed'] / $max * 75, 2) }}%">
                         <span class="block bg-accent" style="height: {{ min(100, max(0, $m['share'] ?? 0)) }}%"></span>
                     </span>
                 </div>

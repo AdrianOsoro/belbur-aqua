@@ -3,10 +3,12 @@
 namespace App\Queries;
 
 use App\Models\Payment;
+use App\Services\AccountService;
 use App\Support\BusinessDate;
 use App\Support\Decimal;
 use App\Support\ReadingRound;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The administrator's home page: how this month is going and what needs doing today.
@@ -17,7 +19,7 @@ final class AdminOverview
     /** How many bill months the graph shows. */
     public const BILL_MONTHS = 5;
 
-    public function __construct(private BillingRun $billingRun, private CustomerDirectory $customers, private TodayChecklist $checklist, private DoneToday $done, private WaterBalance $water) {}
+    public function __construct(private BillingRun $billingRun, private CustomerDirectory $customers, private TodayChecklist $checklist, private RecentlyDone $done, private WaterBalance $water, private AccountService $accounts) {}
 
     /**
      * @return array{
@@ -26,10 +28,13 @@ final class AdminOverview
      *     collected: string,
      *     owed: string,
      *     disconnected: int,
-     *     toRead: int,
+     *     overdue: int,
+     *     overdueLong: int,
+     *     readingsDone: int,
+     *     readingsExpected: int,
      *     history: list<array{month: CarbonImmutable, billed: string, paid: string, share: float|null, due: bool}>,
      *     checklist: list<array{key: string, tone: string, icon: string, text: string, action: string, url: string, count: int|null, short: string, verb: string, rows: list<array{label: string, detail: string, url: string, dismiss?: string}>}>,
-     *     done: list<array{text: string, at: CarbonImmutable}>
+     *     done: list<array{text: string, at: CarbonImmutable, when: string}>
      * }
      */
     public function data(): array
@@ -65,6 +70,7 @@ final class AdminOverview
         ], $this->water->withEarlier()->billing($calendarMonth->subMonths(self::BILL_MONTHS), $calendarMonth)), fn (array $m): bool => Decimal::compare($m['billed'], '0') > 0));
         // As on the Customers page: active customers, what they owe in all, and those with a disconnected connection.
         $customers = $this->customers->stats();
+        $checklist = $this->checklist->forOverview($run['missing_readings']);
 
         return [
             'month' => $month,
@@ -72,11 +78,31 @@ final class AdminOverview
             'collected' => Decimal::normalize((string) $collected),
             'owed' => $customers['total_outstanding'],
             'disconnected' => $customers['disconnected'],
-            'toRead' => $run['missing_readings'],
+            ...$this->overdue($today),
+            'readingsDone' => $run['billed_connections'],
+            'readingsExpected' => $run['billed_connections'] + $run['missing_readings'],
             'history' => array_slice($history, -self::BILL_MONTHS),
-            'checklist' => $this->checklist->forOverview($run['missing_readings']),
-            'done' => $this->done->latest(),
+            'checklist' => $checklist,
+            // About as many as the tasks beside them, so neither box is left half empty.
+            'done' => $this->done->latest(max(3, min(5, count($checklist)))),
         ];
+    }
+
+    /**
+     * Active customers owing for water past its due date (AccountService::overdueChargesQuery: capped at what they
+     * really owe, so nobody in credit counts), and how many of them have for as long as the disconnection rule says.
+     *
+     * @return array{overdue: int, overdueLong: int}
+     */
+    private function overdue(CarbonImmutable $today): array
+    {
+        $row = DB::query()->fromSub($this->accounts->overdueChargesQuery($today->toDateString(), false), 'unpaid')
+            ->join('customers', 'customers.id', '=', 'unpaid.customer_id')
+            ->where('customers.status', 'ACTIVE')->where('unpaid.overdue', '>', 0)
+            ->selectRaw('COUNT(*) AS n, COUNT(*) FILTER (WHERE unpaid.since <= ?) AS long', [$today->subDays((int) config('billing.collections.disconnect_after_days', 30))->toDateString()])
+            ->first();
+
+        return ['overdue' => (int) ($row->n ?? 0), 'overdueLong' => (int) ($row->long ?? 0)];
     }
 
     /** Paid as a share of billed, in percent; null when nothing was billed. */
