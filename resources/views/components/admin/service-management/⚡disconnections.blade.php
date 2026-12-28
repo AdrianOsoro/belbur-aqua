@@ -447,6 +447,28 @@ new class extends Component
 
     <flux:input wire:model.live.debounce.300ms="search" label="Find any active connection" icon="magnifying-glass" placeholder="Name, number, phone or zone" />
 
+    {{-- Straight under the box: below the whole due list, it looked as if nobody was found. --}}
+    @if ($connections->isNotEmpty() || mb_strlen(trim($search)) >= \App\Queries\ConnectionSearch::MIN_LENGTH)
+    <section class="space-y-3" aria-label="Search results">
+        <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Active connections">
+            @forelse ($connections as $connection)
+                <li @class(['rounded-xl border bg-white p-4', 'border-accent-line ring-2 ring-accent-line' => $selectedConnection?->id === $connection->id, 'border-line' => $selectedConnection?->id !== $connection->id])>
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                            <div class="font-semibold text-zinc-900">{{ $connection->customer->name }}</div>
+                            <div class="text-sm text-zinc-500">{{ $connection->customer->customer_number }} · {{ $connection->connection_number }}@if ($connection->zone) · {{ $connection->zone }}@endif</div>
+                            <div class="mt-1 text-sm"><x-ui.money :amount="(string) $connection->account_balance" balance /></div>
+                        </div>
+                        <flux:button size="sm" wire:click="selectConnection({{ $connection->id }})">Review</flux:button>
+                    </div>
+                </li>
+            @empty
+                <li class="md:col-span-2 xl:col-span-3"><x-ui.empty title="No active connection matches">Try a customer name, number, phone, connection or zone.</x-ui.empty></li>
+            @endforelse
+        </ul>
+    </section>
+    @endif
+
     <section class="space-y-3 rounded-xl border border-amber-200 bg-white p-5" aria-labelledby="due-heading">
         <div>
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -558,26 +580,6 @@ new class extends Component
         @endif
     </section>
 
-    @if ($connections->isNotEmpty() || mb_strlen(trim($search)) >= \App\Queries\ConnectionSearch::MIN_LENGTH)
-    <section class="space-y-3" aria-label="Search results">
-        <ul class="grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Active connections">
-            @forelse ($connections as $connection)
-                <li @class(['rounded-xl border bg-white p-4', 'border-accent-line ring-2 ring-accent-line' => $selectedConnection?->id === $connection->id, 'border-line' => $selectedConnection?->id !== $connection->id])>
-                    <div class="flex items-start justify-between gap-3">
-                        <div class="min-w-0">
-                            <div class="font-semibold text-zinc-900">{{ $connection->customer->name }}</div>
-                            <div class="text-sm text-zinc-500">{{ $connection->customer->customer_number }} · {{ $connection->connection_number }}@if ($connection->zone) · {{ $connection->zone }}@endif</div>
-                            <div class="mt-1 text-sm"><x-ui.money :amount="(string) $connection->account_balance" balance /></div>
-                        </div>
-                        <flux:button size="sm" wire:click="selectConnection({{ $connection->id }})">Review</flux:button>
-                    </div>
-                </li>
-            @empty
-                <li class="md:col-span-2 xl:col-span-3"><x-ui.empty title="No active connection matches">Try a customer name, number, phone, connection or zone.</x-ui.empty></li>
-            @endforelse
-        </ul>
-    </section>
-    @endif
 
         {{-- =========================================================
              REVIEW / DISCONNECT

@@ -78,6 +78,7 @@ class SmsMessage extends Model
         'arrangement_agreed' => 'Payment plan agreed',
         'interruption_notice' => 'Supply interruption',
         'supply_restored' => 'Supply restored',
+        'interruption_called_off' => 'Planned work called off',
         'self_service' => 'Reply to a customer text',
         // php artisan sms:check --send-test: one text to a staff test phone, to see the account really sends.
         'test' => 'Test text (sms:check)',

@@ -197,3 +197,14 @@ it('shows held readings to the office, which saves them from the screen, and to 
     expect($held->fresh()->status)->toBe('SAVED')
         ->and(collect(app(TodayChecklist::class)->items(0))->firstWhere('key', 'offline-readings'))->toBeNull();
 });
+
+it('does not take a phone reading for the same day\'s check reading, which makes no bill', function () {
+    app(ReadingService::class)->record($this->meter, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-12'), '28.5', $this->admin, readingPurpose: 'MONITORING');
+    $bills = Bill::query()->count();
+    ($this->send)();
+
+    $phone = OfflineReading::query()->sole();
+    expect($phone->status)->toBe(OfflineReading::HELD);
+    app(OfflineReadingService::class)->save($phone, $this->admin, confirmHighUse: false, confirmSameDay: true);
+    expect($phone->fresh()->status)->toBe(OfflineReading::SAVED)->and(Bill::query()->count())->toBe($bills + 1);
+});

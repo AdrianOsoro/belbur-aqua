@@ -246,6 +246,9 @@ class MeterReadingCorrectionService
             if ($nextBill) {
                 $this->reviseBill($nextBill, $newValue, (string) $nextReading->reading_value, $correction, $correctedBy, $reason);
             }
+            foreach ($nextBill !== null ? [$bill, $nextBill] : [$bill] as $corrected) {
+                app(EarlyPaymentDiscounts::class)->followCorrection($corrected, $correctedBy);
+            }
             // A lowered bill frees part of a payment, and a raised bill may now be covered by credit the
             // customer already has: settle the account the same way a new payment or bill does.
             // The customer lock taken above keeps this inside the customer-first locking protocol.

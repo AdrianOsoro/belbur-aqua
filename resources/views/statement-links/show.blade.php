@@ -48,7 +48,7 @@
                     @if ($way['recommended'])<p><strong>Recommended</strong></p>@elseif (! $loop->first)<p><strong>Or</strong></p>@endif
                     <dl>
                         <dt>Business number</dt><dd>{{ $way['paybill'] }}</dd>
-                        <dt>Account number</dt><dd>{{ $way['account'] }}</dd>
+                        <dt>Account number</dt><dd class="account">{{ $way['account'] }}</dd>
                     </dl>
                 @endforeach
             </section>
@@ -146,7 +146,7 @@
             <p>Or use your browser's Print or Share, then Print, to save this page.</p>
         </section>
 
-        <p class="muted">This page is for {{ $firstName }}'s account only. Anyone with this link can see it, so share it only with people you trust. Questions: {{ collect([$business['name'], $business['phone'] ?? null])->filter()->join(', ') }}.</p>
+        <p class="muted">This page is for {{ $firstName }}'s account only. Anyone with this link can see it, so share it only with people you trust. Questions: {{ $business['name'] }}@if (filled($business['phone'] ?? null)), <a href="tel:{{ preg_replace('/[^0-9+]/', '', $business['phone']) }}">{{ $business['phone'] }}</a>@endif.</p>
     </main>
 </body>
 </html>

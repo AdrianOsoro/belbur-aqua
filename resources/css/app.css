@@ -113,6 +113,39 @@ select[data-flux-control]:not(:focus),
     border-color: #848ea0;
 }
 
+/* A field with a mistake: dark enough to read (Flux's red was 3.8:1), and a red edge (the grey rule above hid it). */
+[data-flux-error] {
+    color: var(--color-danger);
+}
+
+:is(input, textarea, select)[data-flux-control]:is([data-invalid], [aria-invalid="true"]):not([type="checkbox"], [type="radio"], [type="file"]):not(:focus),
+[data-flux-field]:has(> [data-flux-error]:not(.hidden)) > select[data-flux-control]:not(:focus) {
+    border-color: var(--color-danger);
+}
+
+/* A drop-down that is loading its list: a thin moving line at the top of the page (text boxes show their own sign). */
+body:has(select[data-loading])::after {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 60;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, var(--color-accent), transparent) 0 0 / 40% 100% no-repeat;
+    animation: ba-loading 1.1s linear 0.3s infinite both;
+}
+
+@keyframes ba-loading {
+    from { background-position: -70% 0; }
+    to { background-position: 170% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body:has(select[data-loading])::after {
+        background: var(--color-accent);
+        animation: none;
+    }
+}
+
 /* Destructive buttons: white on #b42318 is 6.6:1 (Flux's red-500 was 3.8:1). */
 [data-flux-button].bg-red-500 {
     background-color: #b42318;
@@ -136,8 +169,17 @@ select[data-flux-control]:not(:focus),
 /* Touch targets on every layout, including the meter agent's (which does not load admin.css): buttons
    marked ba-tap-button get the 44px height thumbs need on phones and touch screens. */
 @media (pointer: coarse), (max-width: 768px) {
-    .ba-tap-button {
+    .ba-tap-button,
+    [data-flux-button]:not([data-flux-input] *),
+    :is(input, select)[data-flux-control]:not([type="checkbox"], [type="radio"]) {
         min-height: 44px;
+    }
+}
+
+/* Under 16px, an iPhone zooms the page in when a field is tapped. */
+@media (max-width: 768px) {
+    :is(input, select, textarea)[data-flux-control] {
+        font-size: 16px;
     }
 }
 

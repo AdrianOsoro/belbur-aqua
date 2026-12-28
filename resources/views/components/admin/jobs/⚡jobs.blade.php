@@ -72,6 +72,7 @@ new #[Title('Jobs')] class extends Component
     public function mount(): void
     {
         $this->showDetail = $this->openId !== null;
+        $this->doneOn = BusinessDate::today()->toDateString();
         if ($this->openId === null && request()->boolean('start')) {
             $this->startQueue();
         }
@@ -158,6 +159,7 @@ new #[Title('Jobs')] class extends Component
         $order = $service->create($this->form, Auth::user());
         Flux::modal('job-new')->close();
         $this->openId = $order->id;
+        $this->doneOn = BusinessDate::today()->toDateString();
         $this->showDetail = true;
         $this->dispatch('toast', message: $order->number().' raised.', type: 'success');
     }
@@ -400,7 +402,8 @@ new #[Title('Jobs')] class extends Component
             'counts' => [
                 'open' => WorkOrder::query()->open()->count(),
                 'overdue' => WorkOrder::query()->open()->where('due_on', '<', $today)->count(),
-                'urgent' => WorkOrder::query()->open()->where('priority', 'URGENT')->count(),
+                // As the list it opens: urgent, or late.
+                'urgent' => WorkOrder::query()->open()->where(fn ($q) => $q->where('priority', 'URGENT')->orWhere('due_on', '<', $today))->count(),
             ],
             'jobQueue' => $this->openId ? $this->queue() : [],
             'selected' => $this->openId ? WorkOrder::query()->with(['customer', 'connection', 'creator:id,name', 'completer:id,name'])->find($this->openId) : null,
@@ -520,8 +523,9 @@ new #[Title('Jobs')] class extends Component
                         <flux:input type="date" wire:model="doneOn" label="{{ $selected->type === 'RECONNECTION' ? 'Reconnected on' : 'Disconnected on' }}" size="sm" :max="$today" />
                         <flux:textarea wire:model="outcome" label="Note (optional)" rows="2" />
                         <flux:input type="file" wire:model="photo" accept="image/*" capture="environment" label="Photo (optional)" size="sm" />
+                        <p wire:loading wire:target="photo" class="text-xs text-zinc-600" role="status">The photo is uploading…</p>
                         <flux:error name="outcome" />
-                        <flux:button size="sm" variant="primary" wire:click="confirmFieldResult">
+                        <flux:button size="sm" variant="primary" wire:click="confirmFieldResult" wire:loading.attr="disabled" wire:target="photo, confirmFieldResult">
                             {{ $selected->type === 'RECONNECTION' ? 'Record reconnection' : 'Record disconnection' }}
                         </flux:button>
                     </div>
@@ -556,11 +560,12 @@ new #[Title('Jobs')] class extends Component
                         @unless ($fieldResult)<flux:textarea wire:model="outcome" label="What was done" rows="2" />@endunless
                         @unless ($fieldResult)
                         <flux:input type="file" wire:model="photo" accept="image/*" capture="environment" label="Photo (optional)" size="sm" />
+                        <p wire:loading wire:target="photo" class="text-xs text-zinc-600" role="status">The photo is uploading…</p>
                         <flux:error name="outcome" />
                         @endunless
                         <div class="flex gap-2">
-                            @unless ($fieldResult)<flux:button size="sm" variant="primary" wire:click="complete">Complete</flux:button>@endunless
-                            <flux:button size="sm" variant="ghost" wire:click="cancel">Cancel job</flux:button>
+                            @unless ($fieldResult)<flux:button size="sm" variant="primary" wire:click="complete" wire:loading.attr="disabled" wire:target="photo, complete">Complete</flux:button>@endunless
+                            <flux:button size="sm" variant="ghost" wire:click="cancel">Cancel this job</flux:button>
                         </div>
                     </div>
                 @else

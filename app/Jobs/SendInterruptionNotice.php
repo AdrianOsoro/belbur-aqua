@@ -30,10 +30,14 @@ class SendInterruptionNotice implements ShouldQueue
         self::recipients($interruption->zones)
             ->orderBy('id')->chunkById(200, function ($customers) use ($notify, $interruption) {
                 foreach ($customers as $customer) {
-                    $this->stage === 'restored' ? $notify->supplyRestored($customer, $interruption) : $notify->interruptionNotice($customer, $interruption);
+                    match ($this->stage) {
+                        'restored' => $notify->supplyRestored($customer, $interruption),
+                        'called_off' => $notify->interruptionCalledOff($customer, $interruption),
+                        default => $notify->interruptionNotice($customer, $interruption),
+                    };
                 }
             });
-        $interruption->forceFill([$this->stage === 'restored' ? 'restored_sent_at' : 'notice_sent_at' => now()])->save();
+        $interruption->forceFill([$this->stage === 'notice' ? 'notice_sent_at' : 'restored_sent_at' => now()])->save();
     }
 
     /**

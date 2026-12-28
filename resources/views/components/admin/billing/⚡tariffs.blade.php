@@ -60,6 +60,27 @@ new class extends Component
 
     public ?string $successMessage = null;
 
+    /** Replacing a tariff starts from that tariff: from the defaults, a fee or levy nobody meant to change changed too. */
+    public function updatedSupersedeId(): void
+    {
+        $old = $this->supersedeId === '' ? null : TariffSchedule::query()->with(['levies', 'brackets' => fn ($q) => $q->orderBy('min_consumption')])->find((int) $this->supersedeId);
+        if ($old === null) {
+            $this->reset('bandMode', 'minimumCharge', 'levies', 'earlyDiscountPercent', 'earlyDiscountDays');
+            $this->loadBelburDefaults();
+
+            return;
+        }
+        $this->standingFee = (string) $old->standing_fee;
+        $this->dueDays = (int) $old->due_days;
+        $this->bandMode = (string) $old->band_mode;
+        $this->minimumCharge = (string) ($old->minimum_charge ?? '');
+        $this->earlyDiscountPercent = (string) ($old->early_discount_percent ?? '');
+        $this->earlyDiscountDays = (string) ($old->early_discount_days ?? '');
+        $this->levies = array_values($old->levies->map(fn ($levy) => ['name' => (string) $levy->name, 'percent' => (string) $levy->percent])->all());
+        $this->brackets = array_values($old->brackets->map(fn ($band) => ['min_consumption' => (string) $band->min_consumption,
+            'max_consumption' => (string) ($band->max_consumption ?? ''), 'rate_per_m3' => (string) $band->rate_per_m3])->all());
+    }
+
     public function mount(): void
     {
         $this->effectiveFrom =
@@ -279,6 +300,7 @@ new class extends Component
         $this->effectiveTo = '';
 
         $this->supersedeId = '';
+        $this->updatedSupersedeId();
 
         $this->resetValidation();
     }

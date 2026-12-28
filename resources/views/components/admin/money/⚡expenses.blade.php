@@ -201,7 +201,7 @@ new #[Title('Expenses')] class extends Component
 
     <form wire:submit="review" class="ba-card space-y-4 p-5" aria-labelledby="record-heading">
         <flux:heading level="2" id="record-heading" size="lg">Record an expense</flux:heading>
-        <div class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div class="grid items-start grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <flux:input type="date" wire:model="spentOn" label="Date" :max="BusinessDate::today()->toDateString()" />
             <flux:select wire:model="categoryId" label="Spent on" placeholder="Choose…">
                 <flux:select.group label="Water plant running costs">

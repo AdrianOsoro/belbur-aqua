@@ -15,15 +15,16 @@ use Illuminate\Support\Carbon;
  * @property Carbon $starts_at
  * @property Carbon|null $expected_end_at
  * @property Carbon|null $ended_at
+ * @property Carbon|null $called_off_at planned work that never happened (ended_at is then its start: no hours without water)
  * @property bool|null $notify_restored whether customers are to be texted that supply is back (set on ending)
  */
 class ServiceInterruption extends Model
 {
-    protected $fillable = ['kind', 'cause', 'zones', 'starts_at', 'expected_end_at', 'ended_at', 'notify', 'notice_sent_at', 'restored_sent_at', 'notify_restored', 'created_by', 'ended_by'];
+    protected $fillable = ['kind', 'cause', 'zones', 'starts_at', 'expected_end_at', 'ended_at', 'notify', 'notice_sent_at', 'restored_sent_at', 'notify_restored', 'called_off_at', 'created_by', 'ended_by'];
 
     protected function casts(): array
     {
-        return ['zones' => 'array', 'starts_at' => 'datetime', 'expected_end_at' => 'datetime', 'ended_at' => 'datetime', 'notify' => 'boolean', 'notify_restored' => 'boolean', 'notice_sent_at' => 'datetime', 'restored_sent_at' => 'datetime'];
+        return ['zones' => 'array', 'starts_at' => 'datetime', 'expected_end_at' => 'datetime', 'ended_at' => 'datetime', 'notify' => 'boolean', 'notify_restored' => 'boolean', 'notice_sent_at' => 'datetime', 'restored_sent_at' => 'datetime', 'called_off_at' => 'datetime'];
     }
 
     // timestamptz columns need an explicit offset (see FINANCIAL-SAFETY.md).
@@ -41,6 +42,12 @@ class ServiceInterruption extends Model
 
     /** @return Attribute<Carbon|null, mixed> */
     protected function endedAt(): Attribute
+    {
+        return $this->withOffset();
+    }
+
+    /** @return Attribute<Carbon|null, mixed> */
+    protected function calledOffAt(): Attribute
     {
         return $this->withOffset();
     }

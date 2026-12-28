@@ -314,6 +314,23 @@ final class CustomerNotifications
         });
     }
 
+    /** Only to a phone the notice reached: nobody else expects the water to go off. */
+    public function interruptionCalledOff(Customer $customer, ServiceInterruption $interruption): void
+    {
+        $this->safely('interruption_called_off', function () use ($customer, $interruption) {
+            // (Not one still queued: it is dropped, as the work is called off by then.)
+            $told = [SmsMessage::SENDING, SmsMessage::SENT, SmsMessage::UNCONFIRMED, SmsMessage::DELIVERED];
+            if (! Messenger::isLive()) {
+                $told[] = SmsMessage::LOGGED; // before go-live the log shows what customers would have been sent
+            }
+            if (! SmsMessage::query()->where('kind', 'interruption_notice')->where('subject', 'interruption:'.$interruption->id.':'.$customer->id)->whereIn('status', $told)->exists()) {
+                return;
+            }
+            $body = $this->render('interruption_called_off', $customer, ['{zones}' => $interruption->zonesLabel()]);
+            $this->messenger->queue($customer, 'interruption_called_off', $body, 'called-off:'.$interruption->id.':'.$customer->id);
+        });
+    }
+
     public function supplyRestored(Customer $customer, ServiceInterruption $interruption): void
     {
         $this->safely('supply_restored', function () use ($customer, $interruption) {

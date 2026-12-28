@@ -18,6 +18,8 @@
     .pay dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0 0; }
     .pay dt { color: var(--muted); }
     .pay dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .pay dd.account { white-space: nowrap; }
+    @media (max-width: 22rem) { .pay dl { grid-template-columns: 1fr; gap: 0; } .pay dd { margin-bottom: 8px; } }
     .muted { color: var(--muted); font-size: 0.875rem; }
     [data-money-mask] { display: none; }
     .tabular-nums { font-variant-numeric: tabular-nums; }

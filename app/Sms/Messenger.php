@@ -930,7 +930,7 @@ final class Messenger
     private function tooOld(SmsMessage $message, string $from, ?ServiceInterruption $interruption): ?string
     {
         // A text that waited (paused, or failed and sent again) is only worth sending while it is still news.
-        $maxAgeHours = ['self_service' => str_starts_with((string) $message->subject, 'opt:') ? null : 1, 'interruption_notice' => $interruption !== null ? null : 12, 'supply_restored' => 12, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72, 'test' => 1][$message->kind] ?? null;
+        $maxAgeHours = ['self_service' => str_starts_with((string) $message->subject, 'opt:') ? null : 1, 'interruption_notice' => $interruption !== null ? null : 12, 'supply_restored' => 12, 'interruption_called_off' => 72, 'missed_reading' => 72, 'announcement' => 72, 'manual' => 72, 'test' => 1][$message->kind] ?? null;
         if ($from !== SmsMessage::HELD && $maxAgeHours !== null && $message->created_at !== null && $message->created_at->lt(now()->subHours($maxAgeHours))) {
             return 'Not sent: out of date, it waited more than '.($maxAgeHours < 24 ? $maxAgeHours.' '.($maxAgeHours === 1 ? 'hour' : 'hours') : ($maxAgeHours / 24).' days').'.';
         }

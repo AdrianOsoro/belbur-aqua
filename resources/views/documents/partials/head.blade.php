@@ -54,6 +54,7 @@
            table.stack td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
            table.stack td.phone-hidden { display: none; } }
         @media print {
+            .screen-only { display: none; }
             body { background: #fff; }
             .toolbar { display: none; }
             .page { box-shadow: none; margin: 0; max-width: none; padding: 0; }

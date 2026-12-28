@@ -60,6 +60,7 @@ return [
         // words: "(customer refused access)" went to that customer, and "dangerous dog" was answered "let us in".
         'missed_reading' => 'Belbur Aqua: {name}, we could not read your meter. {reason} so your bill is not estimated. Queries: {phone}',
         'interruption_notice' => 'Belbur Aqua: {name}, water to {zones} will be off from {start}{until} for {cause}. Queries: {phone}',
+        'interruption_called_off' => 'Belbur Aqua: {name}, the planned water interruption will not go ahead. Queries: {phone}',
         // Air in the pipes can keep taps dry for a while after a repair: say what to do then.
         'supply_restored' => 'Belbur Aqua: {name}, water to {zones} is back on. If your tap is still dry after 2 hours, tell us. Queries: {phone}',
         // {by}: when the customer goes on the disconnection list; {fee}: the reconnection fee.
@@ -99,6 +100,7 @@ return [
         // Off by default (owner, Dec 2026): staff decide first. A bill with use far above usual has its text held
         // in Bill texts to approve with the reason (and ranked by bill-review when installed), so staff can call.
         'leak_alert' => (bool) env('SMS_SEND_LEAK_ALERT', false),
+        'interruption_called_off' => (bool) env('SMS_SEND_INTERRUPTION_CALLED_OFF', true),
         'supply_restored' => (bool) env('SMS_SEND_SUPPLY_RESTORED', true),
         'instalment_reminder' => (bool) env('SMS_SEND_INSTALMENT_REMINDER', true),
     ],

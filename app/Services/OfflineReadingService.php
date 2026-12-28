@@ -271,8 +271,11 @@ final class OfflineReadingService
         // answer was lost, then again from the phone); another figure needs someone to look.
         $sameDay = MeterReading::query()->where('meter_installation_id', $installation->id)
             ->whereDate('reading_date', $readDate->toDateString())->orderByDesc('id')->first();
-        if ($sameDay !== null && Decimal::compare((string) $sameDay->reading_value, $value, 4) === 0) {
-            $offline->update(['status' => OfflineReading::SAVED, 'held_reason' => null, 'meter_reading_id' => $sameDay->id]);
+        // (Only a reading for the bill: a check reading of the same figure left this one marked saved with no bill.)
+        $already = MeterReading::query()->where('meter_installation_id', $installation->id)->where('reading_purpose', 'BILLING')
+            ->whereDate('reading_date', $readDate->toDateString())->where('reading_value', $value)->value('id');
+        if ($already !== null) {
+            $offline->update(['status' => OfflineReading::SAVED, 'held_reason' => null, 'meter_reading_id' => $already]);
 
             return;
         }
