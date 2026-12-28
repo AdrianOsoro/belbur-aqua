@@ -117,7 +117,7 @@ it('fills the charts for the months before the app', function () {
     $finance = collect(app(FinancialReports::class)->billingAndCollections(12, earlier: true))->keyBy(fn ($row) => $row['month']->format('Y-m'));
     expect($finance['2026-11']['water'])->toBe('1000.00')->and($finance['2026-12']['water'])->toBe('1400.00')->and($finance['2026-12']['collected'])->toBe('1190.00');
     $overview = app(AdminOverview::class)->data();
-    expect($overview['collected'])->toBe('1190.00')->and($overview['latestBills']['month']->format('Y-m'))->toBe('2026-11')->and($overview['latestBills']['billed'])->toBe('1400.00');
+    expect($overview['collected'])->toBe('1190.00')->and(end($overview['history'])['month']->format('Y-m'))->toBe('2026-11')->and(end($overview['history'])['billed'])->toBe('1400.00');
 });
 
 it('uses the app\'s own bill where it has one for the same month', function () {

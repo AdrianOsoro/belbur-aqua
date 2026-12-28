@@ -1,19 +1,26 @@
 <?php
 
+use App\Models\BackupReport;
 use App\Models\Bill;
 use App\Models\Connection;
 use App\Models\Customer;
 use App\Models\Meter;
 use App\Models\MeterInstallation;
+use App\Models\MpesaTransaction;
+use App\Models\Payment;
+use App\Models\SmsMessage;
 use App\Models\TariffSchedule;
 use App\Models\User;
-use App\Queries\AdminOverview;
+use App\Models\WorkOrder;
 use App\Queries\CustomerSnapshot;
+use App\Queries\DoneToday;
 use App\Queries\TodayChecklist;
 use App\Services\PaymentService;
 use App\Services\ReadingService;
 use App\Support\MaskedMoney;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 beforeEach(function () {
     $this->travelTo(Carbon::parse('2026-11-11 09:00:00', 'Africa/Nairobi'));
@@ -39,6 +46,7 @@ it('shows this month\'s progress and the work still to do', function () {
     $unread = ($this->install)('2', 'Still To Read');
     $late = ($this->install)('3', 'Late Payer');
     $readings = app(ReadingService::class);
+    config(['billing.collections.disconnect_min_arrears' => '500.00']);
     // September bill for the late payer (10 m³ = 600.00) is long overdue.
     $readings->record($late, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), '10', $this->admin);
     Bill::query()->whereDate('billing_period', '2026-09-01')->update(['due_date' => '2026-09-16']); // as if issued 1 Sep
@@ -47,14 +55,13 @@ it('shows this month\'s progress and the work still to do', function () {
     app(PaymentService::class)->recordAndAllocate($read->connection->customer, null, '250.00', 'CASH', now(), $this->admin);
 
     $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()
-        ->assertSee('Business overview')->assertSee('November 2026')
-        ->assertSeeInOrder(['Meters read for November', '1', 'of 3', '2 still to read'])
-        // November's bills (1,100) and how much of them is paid (the 250 went to it): 23%; September's beside it.
-        ->assertSeeInOrder(['Collections', '23%', 'paid', 'November bills', 'KES 1,100', 'Collected in November', 'KES 250', 'September bills: 0% paid'])
-        ->assertSeeInOrder(['Bills and how much is paid, last 6 months', 'Nov', 'so far'])
-        ->assertSeeInOrder(['Customers overdue', '1', 'customer', '0 under 30 days', '1 for 30+ days', 'Overdue water', 'KES 600'])
-        ->assertSeeInOrder(['Meters still to read', 'Still To Read', 'CON-OV2'])
-        ->assertSeeInOrder(['Overdue accounts', 'Late Payer', '56 days overdue', 'KES 600']);
+        ->assertSeeInOrder(['Overview', 'Wednesday 11 November', 'Needs you today', 'Done for you', 'How much of each bill is paid', 'This month so far'])
+        ->assertSeeInOrder(['1', 'Customer over 30 days late', 'Review'])
+        // What was saved today, whoever did it.
+        ->assertSeeInOrder(['Done for you', '1 cash or bank payment recorded', 'How much of each bill is paid'])->assertSee('2 meters read')
+        // November's bills (1,100): the 250 went to them, and they are not due yet.
+        ->assertSee('September 0%, November 23% so far')
+        ->assertSeeInOrder(['Money received', 'KES 250', 'Still owed', 'KES 1,450', 'Meters to read', '2', 'Disconnected', '0']);
 });
 
 it('gives meter agents the walk list of meters still to read and the usual water use for a meter', function () {
@@ -85,12 +92,6 @@ it('counts only unpaid and part-paid bills as overdue', function () {
     app(PaymentService::class)->recordAndAllocate($partPaid->connection->customer, null, '100.00', 'CASH', now(), $this->admin);
     Bill::query()->where('connection_id', $void->connection_id)->update(['status' => 'VOID']);
 
-    $data = app(AdminOverview::class)->data();
-
-    expect($data['overdueCount'])->toBe(1)
-        ->and($data['overdueTotal'])->toBe('500.00')
-        ->and($data['overdueAccounts']->pluck('name')->all())->toBe(['Part Payer'])
-        ->and(array_keys((array) $data['overdueAccounts']->first()))->not->toContain('overdue_count');
     expect(app(CustomerSnapshot::class)->for($void->connection->customer)['overdue'])->toBe('0.00')
         ->and(app(CustomerSnapshot::class)->for($partPaid->connection->customer)['overdue'])->toBe('500.00');
 });
@@ -139,14 +140,70 @@ it('keeps server, backup and cash notices off the overview\'s Today list, which 
     $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()->assertDontSee('cash received is not recorded as banked');
 });
 
-it('folds the three work lists until they are opened, with a count on each', function () {
+it('shows five things at most until asked for the rest, most urgent first', function () {
     $late = ($this->install)('1', 'Late Payer');
     app(ReadingService::class)->record($late, Carbon::parse('2026-09-01'), Carbon::parse('2026-09-30'), '10', $this->admin);
     Bill::query()->update(['due_date' => '2026-09-16']);
-    ($this->install)('2', 'Still To Read');
+    config(['billing.business.phone' => null, 'billing.collections.disconnect_min_arrears' => '500.00']);
+    $text = ['customer_id' => $late->connection->customer_id, 'kind' => 'manual', 'phone' => '+254712000111', 'body' => 'Hello'];
+    SmsMessage::query()->create($text + ['status' => SmsMessage::PAUSED]);
+    SmsMessage::query()->create($text + ['status' => SmsMessage::FAILED, 'error' => 'Phone off']);
+    WorkOrder::query()->create(['type' => 'LEAK', 'status' => 'OPEN', 'priority' => 'URGENT', 'title' => 'Burst pipe', 'source' => 'staff', 'created_by' => $this->admin->id]);
+    MpesaTransaction::query()->create(['source' => 'STATEMENT', 'trans_id' => 'SYNOV00001', 'amount' => '100', 'paid_at' => now(), 'status' => MpesaTransaction::NEEDS_REVIEW]);
 
-    $html = $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()->getContent();
-    expect(substr_count($html, '<details class="group min-w-0 rounded-xl'))->toBe(3)
-        ->and($html)->not->toContain('<details class="group min-w-0 rounded-xl border border-line bg-white shadow-sm open:shadow-md" open');
-    $this->get(route('dashboard'))->assertSeeInOrder(['Meters still to read', '2 for November', 'Overdue accounts', '1 customer, largest first', 'Late Payer', 'Reconnections', 'None waiting to be turned on']);
+    $items = app(TodayChecklist::class)->forOverview();
+    expect(count($items))->toBeGreaterThan(5)
+        ->and(array_column($items, 'tone'))->toBe(collect($items)->pluck('tone')->sortBy(fn ($tone) => array_search($tone, ['red', 'amber', 'green', 'blue'], true))->values()->all());
+    $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()
+        ->assertSeeInOrder(['Urgent or late job', 'Customer over 30 days late', 'Show '.(count($items) - 5).' more'])
+        ->assertSee('Bills and texts are missing')->assertSee('M-Pesa payment to match')->assertSee('Text not delivered');
+});
+
+it('says so when nothing is waiting', function () {
+    config(['billing.business.phone' => '0712000000', 'billing.mpesa.paybill' => '123456']);
+    expect(array_column(app(TodayChecklist::class)->forOverview(), 'key'))->toBe([]);
+
+    $this->actingAs($this->admin)->get(route('dashboard'))->assertOk()->assertSee('Nothing needs you today.')->assertSee('Nothing yet today.')->assertSee('No bills yet.');
+});
+
+it('lists the latest four things finished today, and nothing from yesterday or taken back', function () {
+    $installation = ($this->install)('1', 'Paying Customer');
+    $customer = $installation->connection->customer;
+    $pay = fn (string $method, string $at) => app(PaymentService::class)->recordAndAllocate($customer, null, '100.00', $method, Carbon::parse($at, 'Africa/Nairobi'), $this->admin, $method === 'MPESA' ? 'SYN'.strtoupper(Str::random(7)) : null);
+    $this->travelTo(Carbon::parse('2026-11-10 23:30', 'Africa/Nairobi'));
+    $pay('CASH', '2026-11-10 23:30');
+    expect(array_column(app(DoneToday::class)->latest(), 'text'))->toBe(['1 cash or bank payment recorded']);
+
+    // Half past midnight in Nairobi is still yesterday in UTC.
+    $this->travelTo(Carbon::parse('2026-11-11 00:30', 'Africa/Nairobi'));
+    expect(app(DoneToday::class)->latest())->toBe([]);
+    $pay('MPESA', '2026-11-11 00:30');
+    $pay('MPESA', '2026-11-11 00:30');
+    $this->travelTo(Carbon::parse('2026-11-11 01:00', 'Africa/Nairobi'));
+    BackupReport::query()->create(['kind' => BackupReport::BACKUP, 'status' => BackupReport::OK, 'source' => 'test', 'started_at' => now(), 'finished_at' => now()]);
+    $this->travelTo(Carbon::parse('2026-11-11 08:00', 'Africa/Nairobi'));
+    WorkOrder::query()->create(['type' => 'LEAK', 'status' => 'DONE', 'priority' => 'NORMAL', 'title' => 'Leak', 'source' => 'staff', 'created_by' => $this->admin->id, 'completed_at' => now()]);
+    expect(array_column(app(DoneToday::class)->latest(), 'text'))->toBe(['1 job finished', 'Records backed up', '2 M-Pesa payments recorded']);
+
+    $this->travelTo(Carbon::parse('2026-11-11 09:00', 'Africa/Nairobi'));
+    app(ReadingService::class)->record($installation, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-11'), '20', $this->admin);
+    Payment::query()->where('method', 'MPESA')->update(['reversed_at' => now(), 'reversed_by' => $this->admin->id, 'reversal_reason' => 'Entered twice']);
+    expect(array_column(app(DoneToday::class)->latest(), 'text'))->toBe(['1 meter read', '1 job finished', 'Records backed up'])
+        ->and(app(DoneToday::class)->latest(2))->toHaveCount(2);
+});
+
+it('lists unusual bills while their texts wait, and not once they are sent', function () {
+    $installation = ($this->install)('1', 'High User');
+    app(ReadingService::class)->record($installation, Carbon::parse('2026-11-01'), Carbon::parse('2026-11-10'), '90', $this->admin);
+    $bill = Bill::query()->sole();
+    DB::table('bill_reviews')->insert(['billing_period' => '2026-11-01', 'bills_reviewed' => 1, 'flagged' => 1, 'reviewed_at' => now()]);
+    DB::table('bill_review_findings')->insert(['billing_period' => '2026-11-01', 'bill_id' => $bill->id, 'connection_id' => $bill->connection_id, 'rank' => 1, 'at_stake' => '10', 'consumption' => $bill->consumption, 'total_charges' => $bill->total_charges, 'reasons' => '[]']);
+    SmsMessage::query()->where('subject_id', $bill->id)->delete();
+    $text = SmsMessage::query()->create(['customer_id' => $installation->connection->customer_id, 'kind' => 'bill_issued', 'subject' => 'bill:'.$bill->id, 'phone' => '+254712000111', 'body' => 'Bill', 'status' => SmsMessage::HELD]);
+    config(['billing.bill_review_binary' => '/bin/true']);
+    $unusual = fn () => collect(app(TodayChecklist::class)->forOverview())->firstWhere('key', 'unusual-bills');
+
+    expect($unusual())->toMatchArray(['count' => 1, 'short' => 'Bill that looks unusual', 'verb' => 'Check'])->and($unusual()['url'])->toContain('month=2026-11');
+    $text->update(['status' => SmsMessage::SENT]);
+    expect($unusual())->toBeNull();
 });

@@ -75,16 +75,16 @@ it('counts unpaid opening balances as overdue on the list, the customer page and
 
     expect(($this->onList)($customer))->toBeTrue()
         ->and(app(CustomerSnapshot::class)->for($customer)['overdue'])->toBe('1444.42')
-        ->and(collect(app(AdminOverview::class)->data()['overdueAccounts'])->firstWhere('id', $customer->id)?->overdue)->toEqual('1444.42');
+        ->and(app(AdminOverview::class)->data()['owed'])->toBe('1444.42');
 });
 
-it('never lists a customer in credit as overdue on the dashboard', function () {
+it('never counts a customer in credit as owing on the dashboard', function () {
     $installation = ($this->installation)();
     $customer = $installation->connection->customer;
     ($this->billOn)($installation, '2026-08-01', '8', '2026-09-01');
     ($this->opening)($customer, '-900.00');
 
-    expect(collect(app(AdminOverview::class)->data()['overdueAccounts'])->firstWhere('id', $customer->id))->toBeNull();
+    expect(app(AdminOverview::class)->data()['owed'])->toBe('0.00')->and(($this->onList)($customer))->toBeFalse();
 });
 
 it('counts account credit towards the reconnection fee, and drops the fee when the request is cancelled', function () {
