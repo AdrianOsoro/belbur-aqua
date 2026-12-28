@@ -203,7 +203,7 @@ new #[Title('Money flow')] class extends Component
         <section class="rounded-xl border border-line bg-white p-5" aria-labelledby="kept-heading">
             <flux:heading level="2" id="kept-heading" size="lg">What each month left, {{ $lastN }}</flux:heading>
             <x-ui.takeaway :period="count($history) > 1 ? 'To '.$period->format('F Y') : $period->format('F Y')" unit="KES">
-                @if ($monthsShort === 0)More came in than went out every month.@else Spending was higher than the money in for {{ $monthsShort }} of {{ count($history) }} {{ Str::plural('month', count($history)) }}.@endif
+                @if (collect($history)->every(fn ($row) => (float) $row['in'] === 0.0 && (float) $row['out'] === 0.0))No money recorded yet.@elseif ($monthsShort === 0)More came in than went out every month.@else Spending was higher than the money in for {{ $monthsShort }} of {{ count($history) }} {{ Str::plural('month', count($history)) }}.@endif
             </x-ui.takeaway>
             <x-chart.columns class="mt-4" :labels="$labels" :titles="$titles" unit="kes" :partial="$isCurrent" caption="Money kept by month (KES)" :highlight="count($history) - 1" cap-value
                 :series="[['name' => 'Kept', 'color' => ChartColours::KEPT, 'values' => array_map(fn ($amount) => (float) $amount, $keptByMonth),

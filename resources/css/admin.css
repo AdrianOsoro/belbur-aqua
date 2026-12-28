@@ -867,6 +867,23 @@
         display: inline-flex;
     }
 
+    /* A bar behind the menu button, so the page scrolls away under it instead of the button covering words. The
+       page's own header, at the top, lies over it. */
+    .ba-admin::before {
+        content: "";
+        position: fixed;
+        inset: 0 0 auto;
+        z-index: 19;
+        height: 66px;
+        background: var(--color-white);
+        border-bottom: 1px solid var(--color-line);
+    }
+
+    .ba-admin .ba-header {
+        position: relative;
+        z-index: 20;
+    }
+
     /* Closed, the drawer is hidden as well as moved off-screen, so its links leave the keyboard's Tab order
        (visibility switches after the slide, so closing still animates). */
     .ba-sidebar {

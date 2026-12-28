@@ -209,3 +209,15 @@ it('does not write "KES KES" when a message says KES {balance}', function () {
 
     expect(MessageTemplate::render('Your balance is KES {balance}.', $customer, '2728.97'))->toBe('Your balance is KES 2,729.');
 });
+
+it('asks again when the number changes after "I have checked the reading"', function () {
+    $installation = ($this->installation)();
+    $this->actingAs(User::factory()->create(['role' => 'METER_AGENT', 'active' => true]));
+
+    Livewire::test('meter-readings.record-reading')->call('selectConnection', $installation->connection_id)
+        ->set('nextAfterSave', false)->set('currentReading', '400')->call('recordReading')->assertHasErrors('confirmHighUse')
+        ->set('confirmHighUse', true)->set('currentReading', '4000')->call('recordReading')->assertHasErrors('confirmHighUse')
+        ->tap(fn () => expect(Bill::query()->count())->toBe(0))
+        ->set('confirmHighUse', true)->call('recordReading')->assertHasNoErrors('confirmHighUse');
+    expect(Bill::query()->count())->toBe(1);
+});

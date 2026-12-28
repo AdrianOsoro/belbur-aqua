@@ -235,7 +235,7 @@ it('imports, shows the reconciliation and exports it from the finance page, for 
         ->set('statement', ($this->fixture)('generic'))->call('import')->assertHasErrors('statement')
         ->assertSet('headers', ['Txn Date', 'Details', 'Ref', 'Amount KES', 'Closing Bal']);
 
-    $this->get(route('admin.reports.finance', ['tab' => 'bank']))->assertOk()->assertSee('Bank statement');
+    $this->get(route('admin.reports.finance', ['tab' => 'bank']))->assertOk()->assertSee('role="tab" id="finance-tab-bank"', false);
     $agent = User::factory()->create(['role' => 'METER_AGENT', 'active' => true]);
     $this->actingAs($agent)->get(route('admin.reports.finance', ['tab' => 'bank']))->assertForbidden();
 });

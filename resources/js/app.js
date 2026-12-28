@@ -34,6 +34,12 @@ window.belburShrinkPhoto = async function (file, maxSide = 1600, quality = 0.8) 
  */
 const belburControl = 'input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]';
 const belburFocusDialog = (dialog) => {
+    // Its heading is its name for a screen reader ("dialog" alone says nothing about what is being asked).
+    const heading = dialog.querySelector('[data-flux-heading], h1, h2, h3');
+    if (heading && !dialog.hasAttribute('aria-label') && !dialog.hasAttribute('aria-labelledby')) {
+        heading.id ||= 'dialog-' + Math.random().toString(36).slice(2, 9);
+        dialog.setAttribute('aria-labelledby', heading.id);
+    }
     // Flux first focuses a wrapper inside the dialog, and Livewire may redraw it a moment later, dropping
     // focus back onto the page: so try for a short while, until a real field or button has it.
     const attempt = (left) => {
@@ -201,4 +207,55 @@ window.openTip = (tip) => requestAnimationFrame(() => {
     const left = at.left + at.width / 2 - width / 2;
     tip.style.left = `${Math.max(8, Math.min(left, document.documentElement.clientWidth - width - 8))}px`;
     tip.style.top = `${at.top - height - 4 >= 8 ? at.top - height - 4 : at.bottom + 4}px`;
+});
+
+/*
+ * A request that failed used to say nothing (no signal) or open the server's bare error page over the screen. Said in
+ * words instead; the message stays until closed. Pressing again is safe: saving the same thing twice is refused.
+ */
+const belburFailures = {
+    403: 'You do not have access to this.',
+    404: 'That is no longer there. Reload the page.',
+    413: 'That file is too big.',
+    419: 'This page was open too long. Reload it, then try again.',
+    429: 'Too many tries. Wait a minute, then try again.',
+    503: 'The app is being updated. Try again in a minute.',
+};
+document.addEventListener('livewire:init', () => {
+    let lastSaid = 0;
+    const say = (message) => {
+        // A page that refreshes itself would repeat it for every try.
+        if (Date.now() - lastSaid > 4000) {
+            window.baToast?.(message, 'error');
+        }
+        lastSaid = Date.now();
+    };
+    window.Livewire?.interceptRequest?.(({ onError, onFailure }) => {
+        onFailure(() => say('No reply from the server. Check the signal, then press again.'));
+        onError(({ response, preventDefault }) => {
+            if (!window.baToast) {
+                return;
+            }
+            preventDefault();
+            say(belburFailures[response.status] ?? 'That did not work. Try again. If it happens again, check whether it was saved.');
+        });
+    });
+
+    // After a refused form, straight to the first field to put right (on a phone it can be off the screen).
+    let form = null;
+    document.addEventListener('submit', (event) => { form = event.target; }, true);
+    window.Livewire?.hook?.('commit', ({ succeed }) => succeed(() => {
+        if (!form) {
+            return;
+        }
+        const sent = form;
+        form = null;
+        setTimeout(() => {
+            const wrong = sent.isConnected && [...sent.querySelectorAll('input, select, textarea')].find((el) => el.getClientRects().length > 0
+                && (el.matches('[aria-invalid="true"], [data-invalid]') || el.closest('[data-flux-field]')?.querySelector(':scope > [data-flux-error]:not(.hidden)')));
+            if (wrong && !document.querySelector('dialog[open]:not(:has([aria-invalid="true"]))')) {
+                wrong.focus();
+            }
+        }, 60);
+    }));
 });

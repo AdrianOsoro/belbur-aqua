@@ -101,7 +101,7 @@ new #[Title('Financial reports')] class extends Component
 <div class="space-y-8">
     <x-ui.page-header title="Financial reports" description="Who owes what and for how long, and how much of each month's billing is being collected." />
 
-    @php($financeTabs = ['aged' => 'Aged debt', 'collections' => 'Billing and collections', 'cashup' => 'Cash-up', 'bank' => 'Bank statement'])
+    @php($financeTabs = ['aged' => 'Who owes', 'collections' => 'Billing', 'cashup' => 'Cash-up', 'bank' => 'Bank'])
     {{-- Arrow keys, Home and End move between the tabs (the selected one is the only Tab stop). --}}
     <div class="flex gap-x-1 overflow-x-auto border-b border-line" role="tablist" aria-label="Financial reports" x-data x-on:keydown="const tabs = [...$el.querySelectorAll('[role=tab]')]; const i = tabs.indexOf(document.activeElement); const n = i < 0 ? undefined : ({ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 })[$event.key]; if (n === undefined) return; $event.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length]; t.focus(); t.click();">
         @foreach ($financeTabs as $key => $label)
@@ -143,7 +143,7 @@ new #[Title('Financial reports')] class extends Component
         <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
             <table class="ba-table ba-table-stack w-full text-sm">
                 <caption class="sr-only">Unpaid charges by customer and how long they are overdue</caption>
-                <thead><tr><th scope="col">Customer</th><th scope="col" class="text-right">Total owed</th>@foreach ($bands as [$label])<th scope="col" class="text-right">{{ $label }}</th>@endforeach<th scope="col" class="text-right">Balance</th></tr></thead>
+                <thead><tr><th scope="col">Customer</th><th scope="col" class="text-right">Total owed</th>@foreach ($bands as [$label])<th scope="col" class="text-right">{{ $label }}</th>@endforeach</tr></thead>
                 <tbody>
                     @forelse ($aged as $row)
                         <tr wire:key="aged-{{ $row->id }}">
@@ -154,10 +154,9 @@ new #[Title('Financial reports')] class extends Component
                                 {{-- On a phone only the bands with money in them are listed. --}}
                                 <td data-label="{{ $label }}" @class(['text-right', 'text-zinc-500 max-sm:hidden' => $bandSign === 0, 'text-red-700' => $band === 'days_90_plus' && $bandSign > 0])><x-ui.money :amount="(string) ($row->{$band} ?? '0')" /></td>
                             @endforeach
-                            <td data-label="Balance" class="text-right"><x-ui.money :amount="(string) $row->balance" balance /></td>
                         </tr>
                     @empty
-                        <tr><td colspan="8" class="whitespace-normal p-4 max-sm:!block"><x-ui.empty title="Nobody owes money">Every charge is paid.</x-ui.empty></td></tr>
+                        <tr><td colspan="7" class="whitespace-normal p-4 max-sm:!block">@if (trim($search) !== '')<x-ui.empty title="Nobody who owes money matches">Try another name or number.</x-ui.empty>@else<x-ui.empty title="Nobody owes money">Every charge is paid.</x-ui.empty>@endif</td></tr>
                     @endforelse
                 </tbody>
             </table>

@@ -171,6 +171,9 @@ it('offers explicit superseding and keeps independent creation available in the 
         ->assertSee('Create an independent schedule')
         ->assertSee('Supersede Original')
         ->set('supersedeId', (string) $this->old->id)
+        // Starts from the tariff it replaces, not from the usual figures.
+        ->assertSet('standingFee', (string) $this->old->fresh()->standing_fee)->assertSet('dueDays', (int) $this->old->due_days)
+        ->assertSet('brackets.0.rate_per_m3', (string) $this->old->brackets()->orderBy('min_consumption')->first()->rate_per_m3)
         ->set('name', 'Form successor')
         ->set('effectiveFrom', '2026-11-01')
         ->call('createTariff')

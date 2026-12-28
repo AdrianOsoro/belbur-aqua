@@ -15,7 +15,7 @@
     <main class="page">
         @include('documents.partials.letterhead', ['title' => trim($__env->yieldContent('title')), 'reference' => $__env->yieldContent('reference')])
         @yield('content')
-        <footer>Printed {{ now(config('app.business_timezone'))->format('j M Y, H:i') }}</footer>
+        <footer class="screen-only">Printed {{ now(config('app.business_timezone'))->format('j M Y, H:i') }}</footer>
     </main>
 </body>
 </html>

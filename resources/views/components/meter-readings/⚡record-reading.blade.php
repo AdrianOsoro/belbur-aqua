@@ -58,6 +58,10 @@ new class extends Component
     /** Ticked to save a reading far above the meter's usual use (a 10× typo was billed with one tap). */
     public bool $confirmHighUse = false;
 
+    /** The reading that tick is for: change the number and it is asked again. */
+    #[Locked]
+    public ?string $highUseAskedFor = null;
+
     /**
      * The last "did you mean 1245?" the screen showed for this meter ({typed, suggested}, set in the browser by the
      * live check): kept with what was saved, to see whether the question helps (App\Support\SwapPrompts).
@@ -317,8 +321,10 @@ new class extends Component
 
         // Far above this meter's usual use (or, on a new meter, above a ceiling per month): most likely a misread
         // or a typo. Saved only once someone has checked the dial and ticked the box (ConsumptionCheck).
+        $this->confirmHighUse = $this->confirmHighUse && $this->highUseAskedFor === trim($this->currentReading);
         if ($this->readingPurpose === 'BILLING' && ! $this->confirmHighUse
             && ($why = app(ConsumptionCheck::class)->billingReading($installation, $this->currentReading, Carbon::parse($this->billingPeriod))) !== null) {
+            $this->highUseAskedFor = trim($this->currentReading);
             $this->addError('confirmHighUse', $why);
 
             return;

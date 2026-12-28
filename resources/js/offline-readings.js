@@ -98,6 +98,7 @@ window.belburOfflineReadings = (config) => ({
     checked: false,
     problem: null,
     highUse: null,
+    highUseFor: null,
     // "Did you mean 1245?" (belbur-rules' likely_swap): asked once, before keeping; the agent's answer stands.
     likelySwap: null,
     swapAnswered: null,
@@ -195,10 +196,12 @@ window.belburOfflineReadings = (config) => ({
         this.checked = false;
         this.problem = null;
         this.highUse = null;
+        this.highUseFor = null;
         this.likelySwap = null;
         this.swapAnswered = null;
         this.swapPrompt = null;
-        this.$nextTick(() => this.$root.querySelector('[data-offline-reading]')?.focus());
+        // (Twice: the box sits inside a part that is only drawn on the next turn.)
+        this.$nextTick(() => this.$nextTick(() => this.$root.querySelector('[data-offline-reading]')?.focus()));
     },
 
     async takePhoto(event) {
@@ -226,6 +229,11 @@ window.belburOfflineReadings = (config) => ({
             return;
         }
         this.likelySwap = null;
+        // The tick is for the number it was asked about, not for one typed since.
+        if (this.highUse && this.highUseFor !== typed) {
+            this.highUseFor = typed;
+            this.checked = false;
+        }
         if (this.problem || (this.highUse && !this.checked)) return;
 
         const item = {
@@ -247,13 +255,19 @@ window.belburOfflineReadings = (config) => ({
             created: Date.now(),
             answered: null,
         };
-        await idb.put('queue', item);
+        try {
+            await idb.put('queue', item);
+        } catch {
+            this.problem = 'This phone could not keep the reading. Write it down.';
+            return;
+        }
         this.queue.push(item);
+        this.search = ''; // or the list shows none left, as only the customer searched for was on it
         this.savedNote = `Kept ${item.reading} m³ for ${item.customer_name} on this phone. It is sent when there is signal.`
             + (check.unchecked ? ' The phone could not check it, so the office checks it if it looks high.' : '');
         window.baToast?.(this.savedNote, 'success');
         // Straight on to the next meter, as on the screen with signal.
-        const next = this.stillToRead[0];
+        const next = this.stillToRead.find((m) => !m.reread); // (one to read again needs signal)
         next ? this.choose(next) : (this.meter = null);
         this.sync();
     },

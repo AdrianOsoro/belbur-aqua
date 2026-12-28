@@ -14,7 +14,7 @@ return [
         // A long random secret in the callback URLs, so only Safaricom (who is given them) can post.
         'callback_token' => env('MPESA_CALLBACK_TOKEN'),
         // Optional: only accept callbacks from these addresses (Safaricom publishes its ranges).
-        'allowed_ips' => array_filter(explode(',', (string) env('MPESA_ALLOWED_IPS', ''))),
+        'allowed_ips' => array_filter(array_map('trim', explode(',', (string) env('MPESA_ALLOWED_IPS', '')))),
         // Record matched payments straight away as the automatic account (created when first needed);
         // when off, matched payments wait on the M-Pesa page for an administrator to confirm.
         // Owner's policy (15 Nov 2026): on.
@@ -39,7 +39,7 @@ return [
         // Optional: only accept results from these addresses. Daraja callbacks are not signed; Safaricom's advice is to
         // allow only its callback addresses (ask Daraja support for the current list). Only with the list set are paid
         // prompts recorded straight away; without it they wait on the M-Pesa page for an administrator (PayPrompts::receive()).
-        'allowed_ips' => array_filter(explode(',', (string) env('MPESA_STK_ALLOWED_IPS', (string) env('MPESA_ALLOWED_IPS', '')))),
+        'allowed_ips' => array_filter(array_map('trim', explode(',', (string) env('MPESA_STK_ALLOWED_IPS', (string) env('MPESA_ALLOWED_IPS', ''))))),
         // At most this many prompts per customer a day (and only one waiting at a time), so nobody's phone is flooded.
         'per_customer_per_day' => (int) env('MPESA_STK_PER_CUSTOMER_PER_DAY', 3),
         // Ask M-Pesa about a prompt with no answer after this many minutes; give up on it after the second figure.
