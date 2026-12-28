@@ -133,6 +133,11 @@ new #[Title('Security settings')] class extends Component {
      */
     public function deletePasskey(DeletePasskey $deletePasskey): void
     {
+        if (! \App\Support\FreshPassword::confirmed()) {
+            $this->redirectRoute('password.confirm');
+
+            return;
+        }
         if (! $this->deletingPasskeyId) {
             return;
         }
@@ -169,6 +174,11 @@ new #[Title('Security settings')] class extends Component {
      */
     public function disable(DisableTwoFactorAuthentication $disableTwoFactorAuthentication): void
     {
+        if (! \App\Support\FreshPassword::confirmed()) {
+            $this->redirectRoute('password.confirm');
+
+            return;
+        }
         $disableTwoFactorAuthentication(auth()->user());
 
         $this->twoFactorEnabled = false;

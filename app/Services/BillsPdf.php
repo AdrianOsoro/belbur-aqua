@@ -28,11 +28,16 @@ final class BillsPdf
      */
     public function data(CarbonInterface $month, ?string $zone): array
     {
+        $bills = [];
+        foreach ($this->documents->eachBillForMonth($month, $zone) as $document) {
+            $bills[] = BillPrintout::of($document);
+        }
+
         return [
             'title' => 'Water bills · '.$month->format('F Y').($zone !== null ? ' · '.$zone : ''),
             'month' => $month->format('F Y'),
             // Every bill of the month in one document (no parts), in the walking order they are delivered in.
-            'bills' => array_values(array_map(fn (array $document): array => BillPrintout::of($document), $this->documents->billsForMonth($month, $zone))),
+            'bills' => $bills,
         ];
     }
 

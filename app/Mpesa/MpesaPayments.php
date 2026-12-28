@@ -349,10 +349,11 @@ final class MpesaPayments
             if ($row->mpesa_reversed_at !== null) {
                 throw ValidationException::withMessages(['assign' => 'M-Pesa reversed this receipt: no money was received. Reverse its payment in the customer\'s Payments tab instead.']);
             }
+            // The figure that was checked is remembered, and only that one is not flagged again (a new figure is).
+            // Read before the note that holds it is replaced.
+            $reported = preg_match('/shows KES ([0-9,]+\.[0-9]{2})/', (string) $row->note, $m) === 1 ? Decimal::normalize(str_replace(',', '', $m[1])) : null;
             $row->update(['status' => $row->payment_id !== null ? MpesaTransaction::RECORDED : MpesaTransaction::ALREADY_RECORDED,
                 'note' => 'Checked by '.$actor->name.': KES '.Decimal::format($live).' recorded is right.', 'resolved_by' => $actor->id, 'resolved_at' => now()]);
-            // The figure that was checked is remembered, and only that one is not flagged again (a new figure is).
-            $reported = preg_match('/shows KES ([0-9,]+\.[0-9]{2})/', (string) $row->note, $m) === 1 ? Decimal::normalize(str_replace(',', '', $m[1])) : null;
             ActivityLog::record('mpesa receipt checked', $row, $reported !== null ? ['reported_amount' => [$reported, $live]] : [],
                 'M-Pesa '.$row->trans_id.' kept at KES '.Decimal::format($live).' after a different amount was reported.');
 

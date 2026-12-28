@@ -344,22 +344,27 @@ new class extends Component
     /**
      * Payments recorded since midnight (Nairobi), for the desk to check against the till.
      *
-     * @return array{today: \Illuminate\Support\Collection<int, \App\Models\Payment>, todayTotals: object, todayByMethod: \Illuminate\Support\Collection<string, string>}
+     * @return array{today: \Illuminate\Support\Collection<int, \App\Models\Payment>, todayTotals: object, todayByMethod: \Illuminate\Support\Collection<string, numeric-string>}
      */
     private function today(): array
     {
         $start = \App\Support\BusinessDate::today()->startOfDay()->utc();
         $payments = fn () => \App\Models\Payment::query()->where('paid_at', '>=', $start);
-        // Live payments only: a moved payment's copy keeps its date (so it counts once), and one moved and then
-        // reversed no longer counts at all (it did, through the original).
-        $received = fn ($query) => $query->whereNull('reversed_at');
+        // As Cash-up counts the day (CashUp::day): what came in today, once however often it was moved, less every
+        // payment reversed today, also one received earlier.
+        $in = $payments()->whereNull('transferred_from_payment_id')->groupBy('method')->selectRaw('method, SUM(amount) AS total')->toBase()->pluck('total', 'method');
+        $out = \App\Models\Payment::query()->whereNull('transferred_to_payment_id')->where('reversed_at', '>=', $start)
+            ->groupBy('method')->selectRaw('method, SUM(amount) AS total')->toBase()->pluck('total', 'method');
+        $byMethod = $in->keys()->merge($out->keys())->unique()->sort()->values()
+            ->mapWithKeys(fn (string $method) => [$method => Decimal::subtract((string) $in->get($method, '0'), (string) $out->get($method, '0'))]);
 
         return [
             'today' => $payments()->with('customer:id,name,customer_number')->latest('paid_at')->latest('id')->limit(15)->get(),
-            // The till check, as on Cash-up: money received today and kept. A payment moved to another account
-            // still counts once (its original; the copy is the same money), a reversed one does not.
-            'todayTotals' => $received($payments())->selectRaw('COUNT(*) AS receipts, COALESCE(SUM(amount), 0) AS total')->toBase()->first(),
-            'todayByMethod' => $received($payments())->groupBy('method')->selectRaw('method, SUM(amount) AS total')->toBase()->pluck('total', 'method'),
+            'todayTotals' => (object) [
+                'receipts' => $payments()->whereNull('reversed_at')->count(),
+                'total' => $byMethod->reduce(fn (string $sum, string $amount) => Decimal::add($sum, $amount), '0.00'),
+            ],
+            'todayByMethod' => $byMethod->reject(fn (string $amount) => Decimal::compare($amount, '0') === 0),
         ];
     }
 

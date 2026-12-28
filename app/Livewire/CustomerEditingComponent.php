@@ -7,6 +7,7 @@ use App\Models\Meter;
 use App\Services\CustomerConnectionLifecycleService;
 use App\Sms\PhoneNumber;
 use App\Support\BusinessDate;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -40,6 +41,9 @@ abstract class CustomerEditingComponent extends Component
 
     /** Ticked to add a customer although one with the same name and phone exists. */
     public bool $confirmDuplicate = false;
+
+    /** The only $details saved: a browser can send others (a customer number), which the form never offers. */
+    private const DETAIL_FIELDS = ['kind', 'id_number', 'kra_pin', 'alt_phone', 'email', 'landlord_name', 'landlord_phone'];
 
     /**
      * More about who the customer is (optional). Keys match customers columns.
@@ -142,7 +146,7 @@ abstract class CustomerEditingComponent extends Component
             'phone' => PhoneNumber::forStorage($validated['phone']),
             'status' => $validated['status'],
             'sms_opt_out' => $this->smsOptOut,
-        ] + array_merge(array_map(fn ($value) => filled($value) ? trim((string) $value) : null, $this->details),
+        ] + array_merge(array_map(fn ($value) => filled($value) ? trim((string) $value) : null, Arr::only($this->details, self::DETAIL_FIELDS)),
             ['alt_phone' => PhoneNumber::forStorage($this->details['alt_phone'] ?? null), 'landlord_phone' => PhoneNumber::forStorage($this->details['landlord_phone'] ?? null)]);
         $lifecycle = app(CustomerConnectionLifecycleService::class);
         // Customer and connection together or not at all: a meter number already in use must not leave a customer
@@ -187,9 +191,10 @@ abstract class CustomerEditingComponent extends Component
             'newConnection.zone' => ['nullable', 'string', 'max:100'],
             'newConnection.address' => ['nullable', 'string', 'max:255'],
             'newConnection.connectedAt' => ['required', 'date'],
-            'newConnection.initialReading' => ['required', 'numeric', 'min:0'],
+            'newConnection.initialReading' => ['required', 'regex:/\A[0-9]{1,8}(?:\.[0-9]{1,4})?\z/'],
         ], [
             'newConnection.meterNumber.required' => 'Add the meter number, or clear the zone and directions to set up the connection later.',
+            'newConnection.initialReading.regex' => 'Enter the first meter reading as a plain number, for example 25.5.',
             'newConnection.meterNumber.unique' => 'This meter is already installed at another connection.',
         ], [
             'newConnection.meterNumber' => 'meter number', 'newConnection.zone' => 'zone', 'newConnection.address' => 'directions',

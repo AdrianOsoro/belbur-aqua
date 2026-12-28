@@ -159,3 +159,19 @@ it('warns in the reversal dialog that a split share reverses every share', funct
     Livewire::test('admin.billing.account-payments', ['customerId' => $this->alice->id])->call('start', $aliceShare->id, 'reverse')
         ->assertSeeText('This M-Pesa receipt was recorded in 2 parts for 2 customers.')->assertSee('Payer CUS-0002');
 });
+
+it('does not ask again about a different amount already checked, but does about a new one', function () {
+    $mpesa = app(MpesaPayments::class);
+    $read = fn (string $amount) => $mpesa->stageStatement(($this->statement)(['QK00000009,13/11/2026 8:05:00,Pay Bill Online,Completed,'.$amount.',,2547****678 - ALICE W,CUS-0001']), $this->admin);
+    $mpesa->recordImport($read('800'), $this->admin);
+    $row = MpesaTransaction::query()->sole();
+    $status = fn () => $row->fresh()->status;
+    expect($status())->toBe('RECORDED');
+    $read('900');
+    expect($status())->toBe('NEEDS_REVIEW')->and($row->fresh()->note)->toContain('shows KES 900.00');
+    $mpesa->keepAsRecorded($row->fresh(), $this->admin);
+    $read('900');
+    expect($status())->toBe('RECORDED');
+    $read('950');
+    expect($status())->toBe('NEEDS_REVIEW');
+});

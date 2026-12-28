@@ -67,9 +67,6 @@ class AccountAdjustmentService
         if (BusinessDate::isLongAgo($adjustmentDate)) {
             throw ValidationException::withMessages(['adjustmentDate' => 'The adjustment date '.BusinessDate::LONG_AGO_MESSAGE]);
         }
-        if (app(BillingPeriodService::class)->isClosed($adjustmentDate)) {
-            throw ValidationException::withMessages(['adjustmentDate' => $adjustmentDate->format('F Y').' is closed: date the adjustment in an open month (today, usually).']);
-        }
         $hash = Idempotency::hash([
             'customer' => $customer->id, 'connection' => $connection?->id, 'actor' => $createdBy->id,
             'type' => $type, 'amount' => $amount, 'date' => $date,
@@ -77,11 +74,15 @@ class AccountAdjustmentService
         ] + ($category !== null ? ['category' => $category] : []) + ($refundMethod !== null ? ['refund_method' => $refundMethod] : []));
 
         try {
-            return DB::transaction(function () use ($customer, $type, $amount, $date, $createdBy, $reason, $connection, $reference, $operationKey, $hash, $category, $refundMethod, $askIfRepeated) {
+            return DB::transaction(function () use ($customer, $type, $amount, $date, $adjustmentDate, $createdBy, $reason, $connection, $reference, $operationKey, $hash, $category, $refundMethod, $askIfRepeated) {
                 $customer = Customer::query()->lockForUpdate()->findOrFail($customer->id);
                 $createdBy = Staff::admin($createdBy);
                 if ($existing = Idempotency::replay(AccountAdjustment::query(), $operationKey, $hash)) {
                     return $existing;
+                }
+                // Inside the transaction: the month cannot be closed between this answer and the entry.
+                if (app(BillingPeriodService::class)->isClosed($adjustmentDate)) {
+                    throw ValidationException::withMessages(['adjustmentDate' => $adjustmentDate->format('F Y').' is closed: date the adjustment in an open month (today, usually).']);
                 }
                 // The same adjustment, refund or write-off for this customer a few minutes ago, asked under the lock (two
                 // admins at once both recorded it). Asked by the forms; refunds and write-offs are refused outright

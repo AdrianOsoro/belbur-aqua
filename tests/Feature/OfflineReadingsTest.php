@@ -208,3 +208,10 @@ it('does not take a phone reading for the same day\'s check reading, which makes
     app(OfflineReadingService::class)->save($phone, $this->admin, confirmHighUse: false, confirmSameDay: true);
     expect($phone->fresh()->status)->toBe(OfflineReading::SAVED)->and(Bill::query()->count())->toBe($bills + 1);
 });
+
+it('keeps a reading the phone dates weeks ago for the office, which can still save it', function () {
+    ($this->send)(['read_at' => '2026-10-28T08:30:00+03:00'])->assertOk()->assertJson(['status' => 'HELD']);
+    $held = OfflineReading::query()->sole();
+    expect($held->held_reason)->toContain('read on 28 Oct 2026, more than 14 days ago')
+        ->and(app(OfflineReadingService::class)->save($held, $this->admin, false, false)->status)->toBe('SAVED');
+});
